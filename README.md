@@ -59,17 +59,15 @@ cargo test              # unit tests only (fast)
 cargo test -- --ignored # live requests to HN, GitHub, and Reddit
 ```
 
-The live tests are ignored by default so the normal test run stays fast and deterministic. Reddit can answer `403` or `429` from datacenter addresses. For manual UI testing, set `DISABLE_REDDIT=1` to skip the Reddit worker entirely and avoid its rate limits. Set `DISABLE_SCRAPERS=1` to skip all background workers; the Playwright smoke test uses this with a fixture state and also runs axe accessibility checks in both themes:
+The live tests are ignored by default so the normal test run stays fast and deterministic. Reddit can answer `403` or `429` from datacenter addresses. For manual UI testing, set `DISABLE_REDDIT=1` to skip the Reddit worker entirely and avoid its rate limits. Set `DISABLE_SCRAPERS=1` to skip all background workers; the browser smoke test (Bun.WebView driving Chrome or Chromium) uses this with a fixture state and also runs axe accessibility checks in both themes:
 
 ```sh
-bun install --frozen-lockfile
-bunx playwright install chromium   # once per machine, if no CHROME_PATH is set
 mise run browser-test
 ```
 
 The frontend type check is `mise run typecheck`; it uses `bun check` and needs no Node.js or separate TypeScript dependency.
 
-On systems with a system Chromium, set `CHROME_PATH=/path/to/chromium` instead of installing Playwright's browser.
+Bun finds Chrome or Chromium on `$PATH` or in standard locations; set `CHROME_PATH=/path/to/chromium` to choose one. The test downloads a pinned axe-core from jsDelivr and checks its SHA-384 hash, so it needs network access.
 
 ## Environment Variables
 
@@ -96,7 +94,7 @@ All optional — the app runs with sensible defaults:
 | `GET /f/gh/{period}/mine?langs=…` | Private merged list for selected languages                                            |
 | `GET /settings`                   | Settings page (theme, panel order, filters)                                           |
 | `GET /api/health`                 | `200` if data is loaded, `503` while still fetching                                   |
-| `GET /api/version`                | `last_fetched` and `etag` of the current snapshot, for the auto-update poll           |
+| `GET /api/version`                | `last_fetched`, `etag`, and per-provider `versions`, for the auto-update poll         |
 
 ## Architecture
 
@@ -106,7 +104,7 @@ The providers run concurrently and fail independently. Failure is tracked per ke
 
 The last good snapshot is written to `STATE_DIR/feed.json` after every cycle — queued to a dedicated writer thread, then same-directory temp file, fsync, and `rename`, so a kill never leaves a partial file — and restored before the server binds. A restart therefore paints real panels immediately and `/api/health` answers `200` without waiting for a scrape. The Reddit device identity and anonymous token live beside it in `STATE_DIR/reddit-session.json`, so a restart reuses an unexpired token instead of requesting a new one. Graceful shutdown aborts the workers and flushes the state queue; a hard kill or power loss can lose the newest queued snapshot, but the previous atomically written file remains intact.
 
-The page updates itself. The dashboard bundle polls `/api/version` every minute, on tab focus, and on reconnect, then refetches only the visible or custom list fragments when the snapshot advances. The service worker caches shared `/f/` responses by data version and custom-selection fragments in its browser-local cache. Opened filters stay instant and work offline.
+The page updates itself. The dashboard bundle polls `/api/version` every minute, on tab focus, and on reconnect, then refetches only the visible or custom list fragments of a provider whose data changed. The footer shows each provider's age and turns red once it is three refresh intervals old. The service worker caches shared `/f/` responses by data version and custom-selection fragments in its browser-local cache. Opened filters stay instant and work offline.
 
 ```
 Axum server (:3000)
@@ -116,7 +114,7 @@ Axum server (:3000)
   ├── GET /f/reddit/{sub}
   ├── GET /settings          → prebuilt settings page with ETag
   ├── GET /api/health        → 200/503 based on data availability
-  └── GET /api/version       → snapshot timestamp + ETag for the client poll
+  └── GET /api/version       → per-provider versions + ETag for the client poll
 
 Background tasks (Tokio)
   ├── HN scraper (10 min) → Firebase API → merge per key → publish and re-render

@@ -13,6 +13,4 @@ state/
 
 node_modules/
 tests/
-package.json
-bun.lock
 .notes/

@@ -11,7 +11,7 @@ cargo build --release --features vendored-tls  # self-contained binary
 docker compose up -d       # build and run with docker compose
 mise run frontend          # rebuild src/static/*.bundle.js and *.bundle.css
 mise run typecheck         # type-check frontend TypeScript with Bun
-mise run browser-test      # Playwright smoke test; needs Playwright or CHROME_PATH
+mise run browser-test      # Bun.WebView smoke test; needs Chrome/Chromium (auto-detected or CHROME_PATH)
 ```
 
 Task runner and tool versions live in `mise.toml`. The `hk` pre-commit hook in
@@ -84,10 +84,10 @@ src/
       settings.ts    # settings page entry point
     sw.js          # service worker (shell SWR, versioned fragment cache, offline fallback)
 tests/
-  browser-smoke.js # Playwright UI/CSP/filter/custom-list/axe accessibility test
+  browser-smoke.js # Bun.WebView UI/CSP/filter/custom-list/axe accessibility test
+  browser/
+    webview.js     # Bun.WebView helpers (views, CDP emulation, routing, pinned axe-core)
   fixtures/state/feed.json # deterministic browser-test feed
-package.json       # Playwright dev dependency and bun check script
-bun.lock           # Bun lockfile
 tsconfig.json      # strict browser TypeScript config
 ```
 
@@ -99,11 +99,11 @@ tsconfig.json      # strict browser TypeScript config
 - **State survives restarts**: `state.rs` writes `feed.json` and `reddit-session.json` under `STATE_DIR` with a same-directory temp file, `fsync`, and `rename`, and loads them before the server binds. Disk writes are queued to a dedicated `state-writer` thread, so `fsync` never blocks a Tokio worker; `main` aborts the background workers and flushes the queue during graceful shutdown. A hard kill or power loss can lose the newest queued snapshot, but the previous atomically written file remains intact. `main` passes the restored `DataSnapshot` to `cache::new_shared_data`, so the first paint has real panels and `/api/health` is `200` immediately. Persisted types are mirrors (`PersistedHnStory`, `PersistedRedditPost`) rather than the provider structs, whose serde attributes skip derived fields. A `version` mismatch, bad JSON, or an expired token logs and starts cold; a save failure never crashes a scrape.
 - **Per-key last-good data**: providers return `HashMap<K, Result<Vec<V>, FetchError>>`. `worker::merge_keyed` takes fresh data per key and retains the previous snapshot's value for any key that errored, so one dead subreddit never blanks a panel. A genuinely empty listing is real data, but an empty HN page or a page that loads with no rows reports `FetchError::EmptyPage`. Reddit's merged `"all"` view is derived after the merge (`reddit::build_all_view`) so it draws on retained data too.
 - **Reddit-only proxy**: `client::build_clients` returns a direct client and a Reddit client. The direct client calls `.no_proxy()` because reqwest otherwise applies `HTTPS_PROXY` from the environment (`auto_sys_proxy` defaults to true). Only `REDDIT_PROXY` is read.
-- **Auto-update without a reload**: `dashboard.bundle.js` polls `/api/version` on an interval, on tab focus, and on `online`, then refetches only visible/custom lists when `last_fetched` advances. No full-page `DOMParser` swap. `sw.js` intercepts `/` only when `request.mode === "navigate"`, so the poll is never answered from the service worker cache; `/f/` is cached by data version and the page prunes older versions.
+- **Auto-update without a reload**: `dashboard.bundle.js` polls `/api/version` on an interval, on tab focus, and on `online`, then refetches only the visible/custom lists of a provider whose version changed (`versions.hn`/`gh`/`reddit`; each provider's lists, fragment ETags, and footer age carry its own time, see `cache::Provider`). No full-page `DOMParser` swap. `sw.js` intercepts `/` only when `request.mode === "navigate"`, so the poll is never answered from the service worker cache; `/f/` is cached by provider version and the page tells the service worker which versions to keep.
 - **Batched concurrent fetching**: `futures::stream::iter(...).map(fetch).buffered(N)` limits concurrency per provider.
 - **Browser emulation**: `client.rs` sets Chrome User-Agent and Client Hints headers on the direct client to avoid bot detection from GitHub. The Reddit client sends no Chrome headers.
-- **Reddit as the Android app**: old.reddit and the public `.json` endpoints now require a login. `reddit_auth::RedditSession` gets an anonymous token from the official Android app's OAuth flow (the one Redlib uses) and reads `oauth.reddit.com`. It keeps one random device identity per 24 h token and picks a new one on renewal or after a 401. The old.reddit scraper and public `.json` fetch stay as dead code.
-- **Reddit pacing**: `worker::run_reddit_scraper` runs its own loop. Each cycle fetches a shuffled random subset of subreddits (`reddit::plan_cycle`, which always includes subreddits with no posts yet), with uneven gaps and occasional long pauses, and waits out a nearly spent rate-limit window. `worker::merge_reddit` keeps the previous posts of skipped subreddits. All three provider loops write the snapshot under `SNAPSHOT_WRITE_LOCK`. On a cold start HN publishes after ~2 s and GitHub after its paced request loop; Reddit panels fill after the first Reddit cycle. Each publish re-renders, and the `/api/version` poll swaps the new fragments in.
+- **Reddit as the Android app**: old.reddit and the public `.json` endpoints now require a login. `reddit_auth::RedditSession` gets an anonymous token from the official Android app's OAuth flow (the one Redlib uses) and reads `oauth.reddit.com`. It keeps one random device identity per 24 h token and picks a new one on renewal or after a 401.
+- **Reddit pacing**: `worker::run_reddit_scraper` runs its own loop. Each cycle fetches a shuffled random subset of subreddits (`reddit::plan_cycle`, which always includes subreddits with no posts yet), with uneven gaps and occasional long pauses, and waits out a nearly spent rate-limit window. `worker::merge_reddit` keeps the previous posts of skipped subreddits. All three provider loops write the snapshot under `SNAPSHOT_WRITE_LOCK`. With no saved state, HN publishes after ~2 s and GitHub after its paced request loop; Reddit panels fill after the first Reddit cycle. With saved state, the HN and GitHub loops first wait out the rest of their interval measured from the saved provider time (`worker::remaining`). Each publish re-renders, and the `/api/version` poll swaps the new fragments in.
 - **No request retries**: a failed fetch fails fast — provider errors are absorbed by per-key last-good data, so retrying (and hammering rate-limited endpoints like Reddit) buys nothing.
 - **OpenSSL, vendored only for release images**: Reddit and GitHub fingerprint TLS and block rustls. Local builds use `native-tls` with the platform TLS stack (OpenSSL on Linux); the `vendored-tls` cargo feature statically links OpenSSL for the distroless Docker image. Release builds use `lto = "thin"` and parallel codegen units; the app is I/O-bound, so fat LTO bought nothing but build time.
 
@@ -111,7 +111,7 @@ tsconfig.json      # strict browser TypeScript config
 
 - Config is compile-time constants in `config.rs` — only `PORT`, `STATE_DIR`, `REDDIT_PROXY`, `DISABLE_REDDIT`, and `DISABLE_SCRAPERS` are read from env, and `config.rs` is the only file that reads the environment
 - HTML is built with Maud macros (compile-time checked), not string templates
-- Frontend is strict TypeScript modules and CSS bundled by Bun into one inline script/style per page — no framework and no browser runtime dependency. `mise run frontend` regenerates the committed bundles; `mise run lint` checks they are current and runs `bun check`. CI runs the same checks plus a Playwright smoke test against a fixture state.
+- Frontend is strict TypeScript modules and CSS bundled by Bun into one inline script/style per page — no framework and no browser runtime dependency. `mise run frontend` regenerates the committed bundles; `mise run lint` checks they are current and runs `bun check`. CI runs the same checks plus a Bun.WebView smoke test against a fixture state, using the runner's Chrome and axe-core loaded from a pinned, hash-checked jsDelivr URL.
 - CSS is split by concern (common/dashboard/settings) and inlined into each page's HTML response
 - Provider tests make live HTTP requests (not mocked) and are `#[ignore = "live HTTP"]` so the default run stays fast; parsing and merge logic is covered by unit tests
 - Security headers (X-Frame-Options, CSP, etc.) are applied via middleware in `routes.rs`. The CSP value is built in `csp.rs`; `script-src` and `style-src` use SHA-256 hashes for the inline bundles; the language dot is an SVG fill attribute, so no inline style attributes are required.
@@ -122,4 +122,4 @@ tsconfig.json      # strict browser TypeScript config
 - **Add a GitHub language**: append `("Display Name", "url-slug")` to `GITHUB_LANGUAGES` in `config.rs`; fragment keys and options are generated automatically
 - **Add a new HN page**: append `("label", "api_endpoint")` to `HN_PAGES` in `config.rs`; the fragment key and UI filter are generated automatically
 - **Change scrape interval**: update `HN_SCRAPE_INTERVAL_SECS`, `GITHUB_SCRAPE_INTERVAL_SECS`, or `REDDIT_SCRAPE_INTERVAL_SECS` in `config.rs`
-- **Add a new provider**: create `src/providers/new.rs` returning `HashMap<K, Result<Vec<T>, FetchError>>`, add the stored type to `DataSnapshot` in `cache.rs`, add the fetch, `merge_keyed`, publish/rebuild path in `worker.rs` (and carry the field through `fetch_and_update_reddit`), add a fragment renderer + `/f/` route + `FragmentSnapshot` entries, and add the panel + client fragment key in `render/dashboard.rs` and the relevant `src/static/js/` module
+- **Add a new provider**: create `src/providers/new.rs` returning `HashMap<K, Result<Vec<T>, FetchError>>`, add the stored type and a `<name>_fetched` time to `DataSnapshot` and a `Provider` variant in `cache.rs` (plus `render_provider`, the persisted time in `state.rs`, the footer `provider_age`, and `PROVIDERS` in `fragments.ts`), add the fetch, `merge_keyed`, publish/rebuild path in `worker.rs` (and carry the field through `fetch_and_update_reddit`), add a fragment renderer + `/f/` route + `FragmentSnapshot` entries, and add the panel + client fragment key in `render/dashboard.rs` and the relevant `src/static/js/` module

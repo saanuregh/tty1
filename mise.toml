@@ -63,7 +63,7 @@ done
 """
 
 [tasks.browser-test]
-description = "Run the Playwright browser smoke test against a fixture state"
+description = "Run the Bun.WebView browser smoke test against a fixture state"
 run = [
   "cargo build",
   "bun run tests/browser-smoke.js",

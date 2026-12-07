@@ -21,9 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           cache: true
           install_args: --locked
@@ -46,10 +46,7 @@ jobs:
       - name: Build release artifact
         run: cargo build --release --locked --features vendored-tls
 
-      - name: Install browser test dependencies
-        run: |
-          mise exec -- bun install --frozen-lockfile
-          mise exec -- bunx playwright install --with-deps chromium
-
       - name: Browser smoke test
         run: mise run browser-test
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
