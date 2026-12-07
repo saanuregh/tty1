@@ -1,5 +1,5 @@
 # Stage 1: Build
-FROM rust:1.99-slim-trixie@sha256:d5928c68f8909c141df1bef47ac2c99c025fc9480d09870e08c3783b270eedec AS builder
+FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends perl make && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
@@ -15,7 +15,7 @@ RUN touch src/main.rs && cargo build --release --locked --features vendored-tls 
     && mkdir -p /state
 
 # Stage 2: Runtime
-FROM gcr.io/distroless/cc-debian13@sha256:b2e43dc72acf58a146ed6feaf350806ae3bf4243eb5c68062d06bc13228ca2bd
+FROM gcr.io/distroless/cc-debian13@sha256:2ff50a5ca32d33e00b1889977ea63e1baec14ae20cc6e0d4eb7559cf788934a0
 COPY --from=busybox:1.38-musl@sha256:ea2b9914a16a4ac1981994af97b318f7c7d4db76b580c56177f08bf76f4a0be8 /bin/wget /usr/bin/wget
 COPY --chown=65532:65532 --from=builder /state /state
 COPY --from=builder /app/target/release/tty1 /tty1
