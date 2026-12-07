@@ -7,7 +7,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +30,16 @@ const SESSION_FORMAT_VERSION: u32 = 1;
 struct FeedFile {
     version: u32,
     last_fetched: i64,
+    // Added without a version bump so an older binary still reads the file;
+    // a file written before these existed falls back to `last_fetched`.
+    #[serde(default)]
+    hn_fetched: Option<i64>,
+    #[serde(default)]
+    gh_fetched: Option<i64>,
+    #[serde(default)]
+    reddit_fetched: Option<i64>,
+    #[serde(default)]
+    gh_full_fetched: Option<i64>,
     hn_pages: HashMap<String, Vec<PersistedHnStory>>,
     gh_trending: Vec<GitHubPage>,
     reddit_feed: HashMap<String, Vec<PersistedRedditPost>>,
@@ -146,6 +156,11 @@ impl StateStore {
             last_fetched = %last_fetched,
             "state: restored feed"
         );
+        let provider_time = |value: Option<i64>, fallback: DateTime<Utc>| {
+            value
+                .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
+                .unwrap_or(fallback)
+        };
 
         Some(DataSnapshot {
             hn_pages: file
@@ -165,6 +180,12 @@ impl StateStore {
                     (subreddit, posts.into_iter().map(RedditPost::from).collect())
                 })
                 .collect(),
+            hn_fetched: provider_time(file.hn_fetched, last_fetched),
+            // `last_fetched` is the newest provider time, so it would make
+            // GitHub look fresh and delay its first cycle; fetch it now instead.
+            gh_fetched: provider_time(file.gh_fetched, DateTime::UNIX_EPOCH),
+            reddit_fetched: provider_time(file.reddit_fetched, last_fetched),
+            gh_full_fetched: provider_time(file.gh_full_fetched, DateTime::UNIX_EPOCH),
             last_fetched,
         })
     }
@@ -178,6 +199,10 @@ impl StateStore {
         let file = FeedFile {
             version: FEED_FORMAT_VERSION,
             last_fetched,
+            hn_fetched: Some(data.hn_fetched.timestamp()),
+            gh_fetched: Some(data.gh_fetched.timestamp()),
+            reddit_fetched: Some(data.reddit_fetched.timestamp()),
+            gh_full_fetched: Some(data.gh_full_fetched.timestamp()),
             hn_pages: data
                 .hn_pages
                 .iter()
@@ -421,8 +446,47 @@ mod tests {
                 ("rust".to_string(), vec![test_post("rust", 10)]),
                 ("all".to_string(), vec![test_post("rust", 10)]),
             ]),
+            hn_fetched: Utc.timestamp_opt(1_699_999_000, 0).single().unwrap(),
+            gh_fetched: Utc.timestamp_opt(1_699_990_000, 0).single().unwrap(),
+            reddit_fetched: Utc.timestamp_opt(1_700_000_000, 0).single().unwrap(),
+            gh_full_fetched: Utc.timestamp_opt(1_699_900_000, 0).single().unwrap(),
             last_fetched: Utc.timestamp_opt(1_700_000_000, 0).single().unwrap(),
         }
+    }
+
+    #[test]
+    fn provider_times_round_trip() {
+        let dir = temp_dir("provider-times");
+        let store = StateStore::new(dir.clone());
+        store.save_feed(&sample_data());
+
+        let restored = store.load_feed().expect("feed restored");
+        let expected = sample_data();
+        assert_eq!(restored.hn_fetched, expected.hn_fetched);
+        assert_eq!(restored.gh_fetched, expected.gh_fetched);
+        assert_eq!(restored.reddit_fetched, expected.reddit_fetched);
+        assert_eq!(restored.gh_full_fetched, expected.gh_full_fetched);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn feed_without_provider_times_loads() {
+        let dir = temp_dir("old-feed");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(FEED_FILE),
+            r#"{"version":1,"last_fetched":1700000000,"hn_pages":{},"gh_trending":[],"reddit_feed":{}}"#,
+        )
+        .unwrap();
+
+        let restored = StateStore::new(dir.clone())
+            .load_feed()
+            .expect("old feed loads");
+        assert_eq!(restored.hn_fetched.timestamp(), 1_700_000_000);
+        assert_eq!(restored.gh_fetched.timestamp(), 0);
+        assert_eq!(restored.reddit_fetched.timestamp(), 1_700_000_000);
+        assert_eq!(restored.gh_full_fetched.timestamp(), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

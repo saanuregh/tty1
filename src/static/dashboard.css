@@ -624,6 +624,33 @@ a.source-name:hover {
 	gap: 6px;
 }
 
+.provider-age {
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	pointer-events: auto;
+	cursor: default;
+}
+
+.provider-age.stale {
+	color: var(--offline);
+}
+
+/* Screen readers hear "(stale)" only while the colour says so. */
+.provider-age:not(.stale) .stale-label {
+	display: none;
+}
+
+.provider-age.stale::before {
+	content: "";
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	margin-right: 4px;
+	border-radius: 50%;
+	background: currentColor;
+	vertical-align: 1px;
+}
+
 .settings-link {
 	color: var(--text-meta);
 	text-decoration: none;
@@ -773,8 +800,10 @@ a.source-name:hover {
 		display: flex;
 		padding: 6px 12px;
 	}
+	/* Only a stale provider earns footer space next to the swipe dots. */
 	.last-updated-label,
-	.last-updated .sep {
+	.last-updated .sep,
+	.provider-age:not(.stale) {
 		display: none;
 	}
 	/* Room for the last item to scroll clear of the fixed dots and footer. */
@@ -820,7 +849,7 @@ a.source-name:hover {
 	}
 }
 
-.last-updated-time.refreshed {
+.provider-age time.refreshed {
 	animation: refresh-pulse 0.6s ease-out;
 }
 
@@ -840,7 +869,7 @@ a.source-name:hover {
 		transition: none !important;
 	}
 	.loading-spinner,
-	.last-updated-time.refreshed {
+	.provider-age time.refreshed {
 		animation: none;
 	}
 }

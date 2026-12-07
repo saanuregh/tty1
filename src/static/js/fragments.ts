@@ -1,28 +1,43 @@
-import { $, load, refreshTimes, timeAgo } from "./common.ts";
+import { $, load, refreshProviderAge, refreshTimes } from "./common.ts";
 
-export function dataVersion(): number {
-	const fetched = $(".last-updated-time");
-	return fetched?.dataset.ts ? Number.parseInt(fetched.dataset.ts, 10) : 0;
+// Each provider versions its own lists, so an HN refresh never refetches
+// GitHub or Reddit lists. The footer's `.provider-age[data-ts]` holds them.
+export const PROVIDERS = ["hn", "gh", "reddit"] as const;
+export type Provider = (typeof PROVIDERS)[number];
+
+export function providerAge(provider: Provider): HTMLElement | null {
+	return $(`.provider-age[data-provider="${provider}"]`);
 }
 
-export function tellSwVersion(version: number): void {
-	if (!("serviceWorker" in navigator) || !version) return;
+export function providerOf(list: HTMLElement): Provider | null {
+	if (list.dataset.forPage !== undefined) return "hn";
+	if (list.dataset.forLang !== undefined) return "gh";
+	if (list.dataset.forSub !== undefined) return "reddit";
+	return null;
+}
+
+export function dataVersion(provider: Provider): number {
+	return Number.parseInt(providerAge(provider)?.dataset.ts ?? "", 10) || 0;
+}
+
+export function tellSwVersions(): void {
+	if (!("serviceWorker" in navigator)) return;
+	const versions = Object.fromEntries(
+		PROVIDERS.map((provider) => [provider, String(dataVersion(provider))]),
+	);
 	navigator.serviceWorker.ready
 		.then((registration) => {
-			registration.active?.postMessage({
-				type: "fragment-version",
-				version: String(version),
-			});
+			registration.active?.postMessage({ type: "fragment-versions", versions });
 		})
 		.catch(() => {});
 }
 
-export function setDataVersion(version: number): void {
-	const fetched = $(".last-updated-time");
-	if (!fetched) return;
-	fetched.dataset.ts = String(version);
-	fetched.textContent = timeAgo(version);
-	tellSwVersion(version);
+// Callers tell the service worker once after setting every changed provider.
+export function setDataVersion(provider: Provider, version: number): void {
+	const age = providerAge(provider);
+	if (!age) return;
+	age.dataset.ts = String(version);
+	refreshProviderAge(age);
 }
 
 let onVersionChange = () => {};
@@ -31,9 +46,13 @@ export function setVersionListener(listener: () => void): void {
 	onVersionChange = listener;
 }
 
-function adoptServerVersion(serverVersion: number): boolean {
-	if (serverVersion <= dataVersion()) return false;
-	setDataVersion(serverVersion);
+function adoptServerVersion(
+	provider: Provider,
+	serverVersion: number,
+): boolean {
+	if (serverVersion <= dataVersion(provider)) return false;
+	setDataVersion(provider, serverVersion);
+	tellSwVersions();
 	setTimeout(() => onVersionChange(), 0);
 	return true;
 }
@@ -100,7 +119,9 @@ export function ensureList(
 	if (!list) return Promise.resolve(true);
 	if (!list.isConnected) return Promise.resolve(false);
 
-	const version = dataVersion();
+	const provider = providerOf(list);
+	if (!provider) return Promise.resolve(true);
+	const version = dataVersion(provider);
 	if (
 		list.dataset.loaded === "true" &&
 		list.dataset.version === String(version)
@@ -126,19 +147,19 @@ export function ensureList(
 			if (!response?.ok) {
 				markFailed(list);
 				failed = true;
-				adoptServerVersion(serverVersion);
+				adoptServerVersion(provider, serverVersion);
 				return false;
 			}
 			const html = await response.text();
 			if (!list.isConnected) return false;
-			if (version !== dataVersion()) {
-				adoptServerVersion(serverVersion);
+			if (version !== dataVersion(provider)) {
+				adoptServerVersion(provider, serverVersion);
 				retryIn = 0;
 				return false;
 			}
 			if (serverVersion && serverVersion !== version) {
 				if (serverVersion > version) {
-					adoptServerVersion(serverVersion);
+					adoptServerVersion(provider, serverVersion);
 					retryIn = 0;
 				} else if (retries < 8) {
 					retryIn = 300;

@@ -22,7 +22,7 @@ use tower::ServiceBuilder;
 use tower::timeout::TimeoutLayer;
 use tower_http::compression::CompressionLayer;
 
-use crate::cache::{self, AppState, Fragment, HtmlSnapshot};
+use crate::cache::{self, AppState, Fragment, HtmlSnapshot, Provider};
 use crate::config;
 use crate::render::{self, View};
 
@@ -349,7 +349,7 @@ async fn custom_reddit_fragment(
         return StatusCode::NOT_FOUND.into_response();
     }
     let data = state.data.load_full();
-    let version = data.last_fetched.timestamp();
+    let version = Provider::Reddit.version(&data);
     let key = format!("reddit:all:{}", subs.join(","));
     let accept = headers
         .get("accept-encoding")
@@ -379,8 +379,7 @@ async fn custom_reddit_fragment(
         posts.truncate(config::CUSTOM_LIST_LIMIT);
         let html =
             render::render_reddit_custom_fragment(&posts, version.max(0) as u64).into_string();
-        let fragment =
-            cache::encode_custom_fragment(html, version, &key, accept_zstd, accept_gzip)?;
+        let fragment = cache::encode_custom_fragment(html, version, accept_zstd, accept_gzip)?;
         CUSTOM_FRAGMENTS.insert(cache_key, Arc::new(fragment.clone()));
         tracing::debug!(
             provider = "reddit",
@@ -416,7 +415,7 @@ async fn custom_gh_fragment(
         return StatusCode::NOT_FOUND.into_response();
     }
     let data = state.data.load_full();
-    let version = data.last_fetched.timestamp();
+    let version = Provider::Gh.version(&data);
     let key = format!("gh:{period}:mine:{}", langs.join(","));
     let period = period.to_string();
     let accept = headers
@@ -449,8 +448,7 @@ async fn custom_gh_fragment(
         repos.sort_by_key(|repo| std::cmp::Reverse(repo.stars));
         repos.truncate(config::CUSTOM_LIST_LIMIT);
         let html = render::render_gh_custom_fragment(&repos, version.max(0) as u64).into_string();
-        let fragment =
-            cache::encode_custom_fragment(html, version, &key, accept_zstd, accept_gzip)?;
+        let fragment = cache::encode_custom_fragment(html, version, accept_zstd, accept_gzip)?;
         CUSTOM_FRAGMENTS.insert(cache_key, Arc::new(fragment.clone()));
         tracing::debug!(
             provider = "github",
@@ -499,11 +497,16 @@ fn fragment_response(
         return StatusCode::NOT_FOUND.into_response();
     };
     let query = parse_query(raw_query.as_deref());
-    let version_matches = match query.get("v") {
-        Some(requested) => *requested == snapshot.version.to_string(),
-        None => true,
+    let shell_version = state.html.load().version;
+    let (version_matches, version) = match query.get("v") {
+        Some(requested) if *requested == fragment.version.to_string() => (true, fragment.version),
+        // A page loaded before per-provider versions asks for every list at the
+        // shell's version and rejects any other `x-data-version`.
+        Some(requested) if *requested == shell_version.to_string() => (true, shell_version),
+        Some(_) => (false, fragment.version),
+        None => (true, fragment.version),
     };
-    fragment_body(fragment, snapshot.version, headers, version_matches)
+    fragment_body(fragment, version, headers, version_matches)
 }
 
 fn fragment_body(
@@ -569,9 +572,20 @@ async fn api_health(State(state): State<AppState>) -> Response {
 /// can check every minute without refetching the page.
 async fn api_version(State(state): State<AppState>) -> Response {
     let html = state.html.load();
+    let fragments = state.fragments.load();
+    let versions: serde_json::Map<String, serde_json::Value> = Provider::ALL
+        .into_iter()
+        .map(|provider| {
+            (
+                provider.slug().to_string(),
+                fragments.version(provider).into(),
+            )
+        })
+        .collect();
     let body = serde_json::json!({
         "last_fetched": html.version,
         "etag": html.etag,
+        "versions": versions,
     })
     .to_string();
 

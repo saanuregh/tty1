@@ -58,6 +58,8 @@ pub const FILTER_ALL: &str = "all";
 
 // -- Server --
 pub const HTML_REFRESH_SECS: u64 = 60;
+/// The footer marks a provider stale once its data is this many intervals old.
+pub const STALE_AFTER_INTERVALS: u64 = 3;
 pub const LOADING_PAGE_TTL_SECS: u64 = 3;
 pub const HANDLER_TIMEOUT_SECS: u64 = 10;
 pub const REQUEST_TIMEOUT_SECS: u64 = 10;

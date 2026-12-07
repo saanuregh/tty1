@@ -2,7 +2,7 @@
 // changes are handled by stale-while-revalidate: the browser serves cached
 // content instantly and refreshes in background, so users get new content
 // on the next load without a version bump.
-const VERSION = "v6";
+const VERSION = "v7";
 const CACHE_NAME = `tty1-${VERSION}`;
 
 // "/" is deliberately absent: install runs on the first visit, which may land
@@ -145,11 +145,11 @@ self.addEventListener("fetch", (event) => {
 	);
 });
 
-// The page reports the data version so fragments from older snapshots can be
-// dropped instead of accumulating across days.
+// The page reports each provider's data version so fragments from older
+// snapshots can be dropped instead of accumulating across days.
 self.addEventListener("message", (event) => {
-	const version = event.data?.version;
-	if (event.data?.type !== "fragment-version" || !version) return;
+	const versions = event.data?.versions;
+	if (event.data?.type !== "fragment-versions" || !versions) return;
 	event.waitUntil(
 		(async () => {
 			const cache = await caches.open(CACHE_NAME);
@@ -157,10 +157,9 @@ self.addEventListener("message", (event) => {
 			await Promise.all(
 				requests.map((request) => {
 					const url = new URL(request.url);
-					if (
-						url.pathname.startsWith("/f/") &&
-						url.searchParams.get("v") !== String(version)
-					)
+					const provider = url.pathname.match(/^\/f\/([^/]+)\//)?.[1];
+					const version = provider ? versions[provider] : undefined;
+					if (version && url.searchParams.get("v") !== version)
 						return cache.delete(request);
 					return Promise.resolve(false);
 				}),

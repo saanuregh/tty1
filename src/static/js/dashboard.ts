@@ -12,7 +12,7 @@ import {
 	prefetchSubreddits,
 	prefetchWhenIdle,
 } from "./filters.ts";
-import { dataVersion, setVersionListener, tellSwVersion } from "./fragments.ts";
+import { setVersionListener, tellSwVersions } from "./fragments.ts";
 import { initKeyboard, resetFocus } from "./keyboard.ts";
 import { initPolling, pollVersion } from "./polling.ts";
 import { applyProfile, applyUrlProfile } from "./profile.ts";
@@ -67,7 +67,7 @@ if (subredditSelect) {
 // A stale shell served by the service worker should not wait a full poll
 // interval before comparing versions.
 void pollVersion();
-tellSwVersion(dataVersion());
+tellSwVersions();
 initPolling();
 initSwipe();
 prefetchWhenIdle();

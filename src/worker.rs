@@ -31,6 +31,7 @@ pub async fn run_hn_scraper(
     store: StateStore,
 ) {
     let interval = Duration::from_secs(config::HN_SCRAPE_INTERVAL_SECS);
+    wait_for_first_cycle("hn", data.load().hn_fetched, interval).await;
     loop {
         let fresh = hackernews::fetch_all_pages(&client, story_count).await;
         if publish_hn(&data, fresh, &store) {
@@ -53,17 +54,18 @@ pub async fn run_github_scraper(
 ) {
     let interval = Duration::from_secs(config::GITHUB_SCRAPE_INTERVAL_SECS);
     let slow_interval = Duration::from_secs(config::GITHUB_SLOW_PERIODS_INTERVAL_SECS);
-    let mut last_full_fetch: Option<Instant> = None;
+    wait_for_first_cycle("github", data.load().gh_fetched, interval).await;
     loop {
-        let full = last_full_fetch.is_none_or(|at| at.elapsed() >= slow_interval);
+        // The saved time survives restarts; a failed full cycle leaves it
+        // unchanged, so the next cycle tries every period again.
+        let full = due(data.load().gh_full_fetched, slow_interval, Utc::now());
         let periods = if full {
-            last_full_fetch = Some(Instant::now());
             config::GITHUB_PERIODS
         } else {
             config::GITHUB_FREQUENT_PERIODS
         };
         let fresh = github::fetch_all_trending(&client, periods).await;
-        if publish_gh(&data, fresh, &store) {
+        if publish_gh(&data, fresh, full, &store) {
             rebuild_snapshots(&data, &html, &fragments).await;
         }
         let sleep_dur = jittered_interval(interval, config::GITHUB_SCRAPE_JITTER_SECS);
@@ -99,6 +101,37 @@ pub async fn run_reddit_scraper(
     }
 }
 
+/// Data restored from disk is still fresh after a restart, so the first cycle
+/// waits out the rest of its interval instead of fetching at once.
+async fn wait_for_first_cycle(provider: &str, fetched: chrono::DateTime<Utc>, interval: Duration) {
+    let wait = remaining(fetched, interval, Utc::now());
+    if !wait.is_zero() {
+        tracing::info!(
+            provider,
+            wait_secs = wait.as_secs(),
+            "restored data is fresh, delaying first scrape"
+        );
+        tokio::time::sleep(wait).await;
+    }
+}
+
+/// How much of `interval` is left since `since`. A time in the future (clock
+/// moved back) counts as just now, so the wait never exceeds `interval`.
+fn remaining(
+    since: chrono::DateTime<Utc>,
+    interval: Duration,
+    now: chrono::DateTime<Utc>,
+) -> Duration {
+    let age = (now - since).to_std().unwrap_or(Duration::ZERO);
+    interval.saturating_sub(age)
+}
+
+/// Whether `interval` has passed since `since`. A time in the future (the clock
+/// moved back) counts as due, so a bad saved time cannot block a refresh.
+fn due(since: chrono::DateTime<Utc>, interval: Duration, now: chrono::DateTime<Utc>) -> bool {
+    since > now || remaining(since, interval, now).is_zero()
+}
+
 /// `interval` ± `jitter_secs`, uniform.
 fn jittered_interval(interval: Duration, jitter_secs: u64) -> Duration {
     let jitter = Duration::from_secs(fastrand::u64(0..=jitter_secs * 2));
@@ -122,9 +155,10 @@ pub async fn run_html_refresher(data: SharedData, html: SharedHtml, interval: Du
 async fn rebuild_snapshots(data: &SharedData, html: &SharedHtml, fragments: &SharedFragments) {
     let snap = data.load_full();
     let check = snap.clone();
+    let previous = fragments.load_full();
     let start = Instant::now();
     let built = tokio::task::spawn_blocking(move || {
-        let fragments = FragmentSnapshot::from_data(&snap);
+        let fragments = FragmentSnapshot::update(&previous, &snap);
         let html = HtmlSnapshot::from_data(&snap, &View::default());
         (fragments, html)
     })
@@ -261,6 +295,10 @@ fn publish_hn(data: &SharedData, fresh: hackernews::HnFetch, store: &StateStore)
         hn_pages,
         gh_trending: current.gh_trending.clone(),
         reddit_feed: current.reddit_feed.clone(),
+        hn_fetched: last_fetched,
+        gh_fetched: current.gh_fetched,
+        reddit_fetched: current.reddit_fetched,
+        gh_full_fetched: current.gh_full_fetched,
         last_fetched,
     });
     data.store(next.clone());
@@ -268,7 +306,8 @@ fn publish_hn(data: &SharedData, fresh: hackernews::HnFetch, store: &StateStore)
     hn_ok > 0
 }
 
-fn publish_gh(data: &SharedData, fresh: github::GhFetch, store: &StateStore) -> bool {
+/// `full` means this cycle fetched every period, which restarts the slow-period timer.
+fn publish_gh(data: &SharedData, fresh: github::GhFetch, full: bool, store: &StateStore) -> bool {
     let _write = SNAPSHOT_WRITE_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
@@ -295,6 +334,14 @@ fn publish_gh(data: &SharedData, fresh: github::GhFetch, store: &StateStore) -> 
         hn_pages: current.hn_pages.clone(),
         gh_trending,
         reddit_feed: current.reddit_feed.clone(),
+        hn_fetched: current.hn_fetched,
+        gh_fetched: last_fetched,
+        reddit_fetched: current.reddit_fetched,
+        gh_full_fetched: if full {
+            last_fetched
+        } else {
+            current.gh_full_fetched
+        },
         last_fetched,
     });
     data.store(next.clone());
@@ -345,6 +392,10 @@ async fn fetch_and_update_reddit(
         hn_pages: current.hn_pages.clone(),
         gh_trending: current.gh_trending.clone(),
         reddit_feed,
+        hn_fetched: current.hn_fetched,
+        gh_fetched: current.gh_fetched,
+        reddit_fetched: last_fetched,
+        gh_full_fetched: current.gh_full_fetched,
         last_fetched,
     });
     data.store(next.clone());
@@ -540,6 +591,40 @@ mod tests {
         );
         assert!(merged[&gh_key("monthly", "Rust")].is_empty());
         assert!(!merged.contains_key(&gh_key("weekly", "Removed")));
+    }
+
+    fn at(seconds: i64) -> chrono::DateTime<Utc> {
+        chrono::DateTime::from_timestamp(seconds, 0).unwrap()
+    }
+
+    #[test]
+    fn remaining_waits_out_the_rest_of_the_interval() {
+        let interval = Duration::from_secs(600);
+        assert_eq!(
+            remaining(at(1_000), interval, at(1_200)),
+            Duration::from_secs(400)
+        );
+    }
+
+    #[test]
+    fn remaining_is_zero_once_the_interval_passed() {
+        let interval = Duration::from_secs(600);
+        assert!(remaining(at(1_000), interval, at(1_600)).is_zero());
+        assert!(remaining(at(0), interval, at(1_000_000)).is_zero());
+    }
+
+    #[test]
+    fn remaining_never_exceeds_the_interval_when_the_clock_moved_back() {
+        let interval = Duration::from_secs(600);
+        assert_eq!(remaining(at(5_000), interval, at(1_000)), interval);
+    }
+
+    #[test]
+    fn due_treats_a_future_time_as_due() {
+        let interval = Duration::from_secs(600);
+        assert!(due(at(5_000), interval, at(1_000)));
+        assert!(!due(at(1_000), interval, at(1_200)));
+        assert!(due(at(1_000), interval, at(1_600)));
     }
 
     #[test]

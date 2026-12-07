@@ -105,10 +105,23 @@ export function refreshTimes(root: Document | Element = document): void {
 		if (timestamp) element.textContent = timeAgo(timestamp);
 	}
 	if (root === document) {
-		const fetched = $(".last-updated-time");
-		if (fetched?.dataset.ts)
-			fetched.textContent = timeAgo(Number.parseInt(fetched.dataset.ts, 10));
+		for (const age of document.querySelectorAll<HTMLElement>(".provider-age"))
+			refreshProviderAge(age);
 	}
+}
+
+// A footer entry: `data-ts` is the provider's data version (0 = never) and
+// `data-stale-after` the age in seconds past which it is marked stale.
+export function refreshProviderAge(age: HTMLElement): void {
+	const timestamp = Number.parseInt(age.dataset.ts ?? "", 10) || 0;
+	const staleAfter = Number.parseInt(age.dataset.staleAfter ?? "", 10) || 0;
+	const time = age.querySelector("time");
+	if (time) time.textContent = timestamp ? timeAgo(timestamp) : "never";
+	const ageSecs = Math.floor(Date.now() / 1000) - timestamp;
+	age.classList.toggle(
+		"stale",
+		!timestamp || (staleAfter > 0 && ageSecs > staleAfter),
+	);
 }
 
 // The server reads these to render the first paint with the selected filters.
@@ -116,13 +129,23 @@ export function refreshTimes(root: Document | Element = document): void {
 const VIEW_COOKIES = ["hn", "period", "lang", "sub"] as const;
 type ViewCookie = (typeof VIEW_COOKIES)[number];
 
-export function clearViewCookies(): void {
+// Synchronous on purpose: the next navigation must already send the cookie so
+// the server's first paint matches the view, which the async cookieStore API
+// cannot guarantee.
+function writeViewCookie(name: ViewCookie, value: string | undefined): void {
 	const secure = location.protocol === "https:" ? "; Secure" : "";
-	for (const name of VIEW_COOKIES) {
-		try {
-			document.cookie = `tty1_${name}=; path=/; max-age=0; SameSite=Lax${secure}`;
-		} catch {}
-	}
+	const [encoded, maxAge] = value
+		? [encodeURIComponent(value), 31536000]
+		: ["", 0];
+	const cookie = `tty1_${name}=${encoded}; path=/; max-age=${maxAge}; SameSite=Lax${secure}`;
+	try {
+		// biome-ignore lint/suspicious/noDocumentCookie: must be synchronous, see above.
+		document.cookie = cookie;
+	} catch {}
+}
+
+export function clearViewCookies(): void {
+	for (const name of VIEW_COOKIES) writeViewCookie(name, undefined);
 }
 
 export function syncViewCookie(): void {
@@ -134,15 +157,5 @@ export function syncViewCookie(): void {
 			profile["lang-select"] === "mine" ? undefined : profile["lang-select"],
 		sub: profile["subreddit-select"],
 	};
-	for (const name of VIEW_COOKIES) {
-		const value = values[name];
-		try {
-			const secure = location.protocol === "https:" ? "; Secure" : "";
-			if (value) {
-				document.cookie = `tty1_${name}=${encodeURIComponent(value)}; path=/; max-age=31536000; SameSite=Lax${secure}`;
-			} else {
-				document.cookie = `tty1_${name}=; path=/; max-age=0; SameSite=Lax${secure}`;
-			}
-		} catch {}
-	}
+	for (const name of VIEW_COOKIES) writeViewCookie(name, values[name]);
 }

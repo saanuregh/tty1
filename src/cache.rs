@@ -20,7 +20,80 @@ pub struct DataSnapshot {
     pub hn_pages: HnPages,
     pub gh_trending: GhTrending,
     pub reddit_feed: RedditFeed,
+    /// When each provider last published. `UNIX_EPOCH` means never.
+    pub hn_fetched: DateTime<Utc>,
+    pub gh_fetched: DateTime<Utc>,
+    pub reddit_fetched: DateTime<Utc>,
+    /// When GitHub last fetched every period, not only the frequent ones.
+    pub gh_full_fetched: DateTime<Utc>,
+    /// The newest provider time; versions the shell.
     pub last_fetched: DateTime<Utc>,
+}
+
+impl DataSnapshot {
+    pub fn empty() -> Self {
+        Self {
+            hn_pages: HnPages::new(),
+            gh_trending: GhTrending::new(),
+            reddit_feed: RedditFeed::new(),
+            hn_fetched: DateTime::UNIX_EPOCH,
+            gh_fetched: DateTime::UNIX_EPOCH,
+            reddit_fetched: DateTime::UNIX_EPOCH,
+            gh_full_fetched: DateTime::UNIX_EPOCH,
+            last_fetched: DateTime::UNIX_EPOCH,
+        }
+    }
+}
+
+/// Each provider versions its own lists, so one provider's refresh leaves the
+/// others' fragments, ETags, and client caches untouched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provider {
+    Hn,
+    Gh,
+    Reddit,
+}
+
+impl Provider {
+    pub const ALL: [Provider; 3] = [Provider::Hn, Provider::Gh, Provider::Reddit];
+
+    /// Matches the fragment key prefix, the `/f/<slug>/` path, and the client's name.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Provider::Hn => "hn",
+            Provider::Gh => "gh",
+            Provider::Reddit => "reddit",
+        }
+    }
+
+    pub fn fetched(self, data: &DataSnapshot) -> DateTime<Utc> {
+        match self {
+            Provider::Hn => data.hn_fetched,
+            Provider::Gh => data.gh_fetched,
+            Provider::Reddit => data.reddit_fetched,
+        }
+    }
+
+    pub fn version(self, data: &DataSnapshot) -> i64 {
+        self.fetched(data).timestamp()
+    }
+
+    pub fn interval_secs(self) -> u64 {
+        match self {
+            Provider::Hn => config::HN_SCRAPE_INTERVAL_SECS,
+            Provider::Gh => config::GITHUB_SCRAPE_INTERVAL_SECS,
+            Provider::Reddit => config::REDDIT_SCRAPE_INTERVAL_SECS,
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    fn owns_key(self, key: &str) -> bool {
+        key.strip_prefix(self.slug())
+            .is_some_and(|rest| rest.starts_with(':'))
+    }
 }
 
 /// Pre-rendered + compressed HTML. `Bytes` fields are cheap (refcount) clones on each request.
@@ -37,13 +110,7 @@ pub struct HtmlSnapshot {
 impl HtmlSnapshot {
     pub fn from_data(data: &DataSnapshot, view: &View) -> Option<Self> {
         let view = view.clone().normalized();
-        let html = render::render_page(
-            &data.hn_pages,
-            &data.gh_trending,
-            &data.reddit_feed,
-            data.last_fetched,
-            &view,
-        );
+        let html = render::render_page(data, &view);
         let version = data.last_fetched.timestamp();
         let time_bucket = Utc::now().timestamp() / config::HTML_REFRESH_SECS as i64;
         let etag = weak_etag(version, &view, time_bucket);
@@ -84,85 +151,134 @@ pub struct Fragment {
     pub gzip: Bytes,
     pub zstd: Bytes,
     pub etag: String,
+    /// The owning provider's data version.
+    pub version: i64,
 }
 
-/// Every list the client can request, rendered from one data snapshot. Fragments
-/// are immutable for their version; only data updates rebuild them.
+/// Every list the client can request. A fragment is immutable for its
+/// provider's version; a provider's publish rebuilds only its own fragments.
 pub struct FragmentSnapshot {
-    pub version: i64,
-    pub fragments: HashMap<String, Fragment>,
+    pub fragments: HashMap<String, Arc<Fragment>>,
+    /// Per-provider versions of these fragments, indexed like `Provider::ALL`.
+    /// `/api/version` reports these rather than the data snapshot's, so a
+    /// client never asks for a version whose fragments are not stored yet.
+    versions: [i64; 3],
 }
 
 impl FragmentSnapshot {
     pub fn from_data(data: &DataSnapshot) -> Self {
-        let version = data.last_fetched.timestamp();
-        let attr_version = version.max(0) as u64;
         let mut fragments = HashMap::new();
-
-        for &(name, _) in config::HN_PAGES {
-            let html = render::render_hn_fragment(name, data.hn_pages.get(name), attr_version)
-                .into_string();
-            insert_fragment(&mut fragments, hn_key(name), html, version);
+        for provider in Provider::ALL {
+            render_provider(&mut fragments, data, provider);
         }
-
-        for &period in config::GITHUB_PERIODS {
-            let mut langs: Vec<String> = config::GITHUB_LANGUAGES
-                .iter()
-                .map(|&(name, _)| name.to_lowercase())
-                .collect();
-            langs.push(config::FILTER_ALL.to_string());
-
-            for lang in langs {
-                let Some(markup) =
-                    render::render_gh_fragment(&data.gh_trending, period, &lang, attr_version)
-                else {
-                    tracing::warn!(period, lang, "fragment: unknown language");
-                    continue;
-                };
-                insert_fragment(
-                    &mut fragments,
-                    gh_key(period, &lang),
-                    markup.into_string(),
-                    version,
-                );
-            }
+        Self {
+            fragments,
+            versions: Provider::ALL.map(|provider| provider.version(data)),
         }
+    }
 
-        for sub in
-            std::iter::once(config::FILTER_ALL).chain(config::REDDIT_SUBREDDITS.iter().copied())
-        {
-            let html =
-                render::render_reddit_fragment(&data.reddit_feed, sub, attr_version).into_string();
-            insert_fragment(&mut fragments, reddit_key(sub), html, version);
+    /// Re-renders every provider whose version moved since `previous` and
+    /// reuses the rest. Comparing versions, rather than naming the provider
+    /// that published, also catches up a provider whose own rebuild was
+    /// superseded by another provider's publish.
+    pub fn update(previous: &FragmentSnapshot, data: &DataSnapshot) -> Self {
+        let stale: Vec<Provider> = Provider::ALL
+            .into_iter()
+            .filter(|&provider| previous.version(provider) != provider.version(data))
+            .collect();
+        let mut fragments: HashMap<String, Arc<Fragment>> = previous
+            .fragments
+            .iter()
+            .filter(|(key, _)| !stale.iter().any(|provider| provider.owns_key(key)))
+            .map(|(key, fragment)| (key.clone(), fragment.clone()))
+            .collect();
+        for &provider in &stale {
+            render_provider(&mut fragments, data, provider);
         }
+        Self {
+            fragments,
+            versions: Provider::ALL.map(|provider| provider.version(data)),
+        }
+    }
 
-        Self { version, fragments }
+    pub fn version(&self, provider: Provider) -> i64 {
+        self.versions[provider.index()]
     }
 
     pub fn get(&self, key: &str) -> Option<&Fragment> {
-        self.fragments.get(key)
+        self.fragments.get(key).map(Arc::as_ref)
+    }
+}
+
+fn render_provider(
+    fragments: &mut HashMap<String, Arc<Fragment>>,
+    data: &DataSnapshot,
+    provider: Provider,
+) {
+    let version = provider.version(data);
+    let attr_version = version.max(0) as u64;
+    match provider {
+        Provider::Hn => {
+            for &(name, _) in config::HN_PAGES {
+                let html = render::render_hn_fragment(name, data.hn_pages.get(name), attr_version)
+                    .into_string();
+                insert_fragment(fragments, hn_key(name), html, version);
+            }
+        }
+        Provider::Gh => {
+            for &period in config::GITHUB_PERIODS {
+                let langs = config::GITHUB_LANGUAGES
+                    .iter()
+                    .map(|&(name, _)| name.to_lowercase())
+                    .chain(std::iter::once(config::FILTER_ALL.to_string()));
+                for lang in langs {
+                    let Some(markup) =
+                        render::render_gh_fragment(&data.gh_trending, period, &lang, attr_version)
+                    else {
+                        tracing::warn!(period, lang, "fragment: unknown language");
+                        continue;
+                    };
+                    insert_fragment(
+                        fragments,
+                        gh_key(period, &lang),
+                        markup.into_string(),
+                        version,
+                    );
+                }
+            }
+        }
+        Provider::Reddit => {
+            let subs = std::iter::once(config::FILTER_ALL)
+                .chain(config::REDDIT_SUBREDDITS.iter().copied());
+            for sub in subs {
+                let html = render::render_reddit_fragment(&data.reddit_feed, sub, attr_version)
+                    .into_string();
+                insert_fragment(fragments, reddit_key(sub), html, version);
+            }
+        }
     }
 }
 
 fn insert_fragment(
-    fragments: &mut HashMap<String, Fragment>,
+    fragments: &mut HashMap<String, Arc<Fragment>>,
     key: String,
     html: String,
     version: i64,
 ) {
-    let etag = fragment_etag(version, &key);
+    let etag = fragment_etag(version, &html);
     let Some((html, gzip, zstd)) = encode_parts(html) else {
         tracing::error!(key, "fragment: compression failed");
         return;
     };
     fragments.insert(
         key,
-        Fragment {
+        Arc::new(Fragment {
             html,
             gzip,
             zstd,
             etag,
-        },
+            version,
+        }),
     );
 }
 
@@ -178,11 +294,10 @@ pub struct EncodedFragment {
 pub fn encode_custom_fragment(
     html: String,
     version: i64,
-    key: &str,
     accept_zstd: bool,
     accept_gzip: bool,
 ) -> Option<EncodedFragment> {
-    let etag = fragment_etag(version, key);
+    let etag = fragment_etag(version, &html);
     let (body, encoding) = if accept_zstd {
         (
             Bytes::from(compress_zstd(html.as_bytes()).ok()?),
@@ -250,8 +365,10 @@ fn weak_etag(version: i64, view: &View, time_bucket: i64) -> String {
     format!("W/\"{version}-{time_bucket}-{:x}\"", fnv1a(key.as_bytes()))
 }
 
-fn fragment_etag(version: i64, key: &str) -> String {
-    format!("\"{version}-{:x}\"", fnv1a(key.as_bytes()))
+/// Hashes the markup, not the list key: a restart keeps data versions, so a
+/// deploy that changes a template must still change the validator.
+fn fragment_etag(version: i64, html: &str) -> String {
+    format!("\"{version}-{:x}\"", fnv1a(html.as_bytes()))
 }
 
 fn compress_gzip(data: &[u8]) -> std::io::Result<Vec<u8>> {
@@ -277,12 +394,7 @@ pub struct AppState {
 }
 
 pub fn new_shared_data(restored: Option<DataSnapshot>) -> SharedData {
-    let snapshot = restored.unwrap_or_else(|| DataSnapshot {
-        hn_pages: HnPages::new(),
-        gh_trending: GhTrending::new(),
-        reddit_feed: RedditFeed::new(),
-        last_fetched: DateTime::UNIX_EPOCH,
-    });
+    let snapshot = restored.unwrap_or_else(DataSnapshot::empty);
     Arc::new(ArcSwap::new(Arc::new(snapshot)))
 }
 
@@ -313,11 +425,16 @@ mod tests {
     use super::*;
 
     fn sample_snapshot() -> DataSnapshot {
+        sample_snapshot_at(Utc::now())
+    }
+
+    fn sample_snapshot_at(now: DateTime<Utc>) -> DataSnapshot {
         DataSnapshot {
-            hn_pages: HnPages::new(),
-            gh_trending: GhTrending::new(),
-            reddit_feed: RedditFeed::new(),
-            last_fetched: Utc::now(),
+            hn_fetched: now,
+            gh_fetched: now,
+            reddit_fetched: now,
+            last_fetched: now,
+            ..DataSnapshot::empty()
         }
     }
 
@@ -344,7 +461,6 @@ mod tests {
         let first = FragmentSnapshot::from_data(&data);
         let second = FragmentSnapshot::from_data(&data);
 
-        assert_eq!(first.version, second.version);
         for (key, fragment) in &first.fragments {
             let other = second.get(key).expect("same key");
             assert_eq!(fragment.etag, other.etag, "{key}");
@@ -352,6 +468,45 @@ mod tests {
             assert!(!fragment.gzip.is_empty());
             assert!(!fragment.zstd.is_empty());
         }
+    }
+
+    #[test]
+    fn rebuild_keeps_other_providers() {
+        let data = sample_snapshot();
+        let before = FragmentSnapshot::from_data(&data);
+        let later = data.hn_fetched + chrono::TimeDelta::seconds(600);
+        let next = DataSnapshot {
+            hn_fetched: later,
+            last_fetched: later,
+            ..sample_snapshot_at(data.hn_fetched)
+        };
+        let after = FragmentSnapshot::update(&before, &next);
+
+        assert_eq!(before.fragments.len(), after.fragments.len());
+        for (key, fragment) in &after.fragments {
+            let old = before.get(key).expect("same key");
+            if key.starts_with("hn:") {
+                assert_eq!(fragment.version, later.timestamp(), "{key}");
+                assert_ne!(fragment.etag, old.etag, "{key}");
+            } else {
+                assert!(
+                    Arc::ptr_eq(fragment, &before.fragments[key]),
+                    "{key} reused"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fragments_carry_their_provider_version() {
+        let mut data = sample_snapshot();
+        data.gh_fetched = DateTime::from_timestamp(1_000, 0).unwrap();
+        let snapshot = FragmentSnapshot::from_data(&data);
+        assert_eq!(snapshot.get("gh:daily:all").unwrap().version, 1_000);
+        assert_eq!(
+            snapshot.get("hn:top").unwrap().version,
+            data.hn_fetched.timestamp()
+        );
     }
 
     #[test]

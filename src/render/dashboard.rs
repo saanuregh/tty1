@@ -3,6 +3,7 @@ use maud::{Markup, PreEscaped, html};
 
 use super::shell::page_shell;
 use super::utils::{SEP, fmt_num, format_time_ago};
+use crate::cache::{DataSnapshot, Provider};
 use crate::config;
 use crate::providers::github::{GhTrending, TrendingRepo};
 use crate::providers::hackernews::{HnPages, HnStory};
@@ -102,15 +103,11 @@ pub fn lang_display(value: &str) -> Option<&'static str> {
         .map(|&(name, _)| name)
 }
 
-pub fn render_page(
-    hn_pages: &HnPages,
-    gh_trending: &GhTrending,
-    reddit_feed: &RedditFeed,
-    last_fetched: DateTime<Utc>,
-    view: &View,
-) -> String {
+pub fn render_page(data: &DataSnapshot, view: &View) -> String {
     let view = view.clone().normalized();
-    let version = last_fetched.timestamp() as u64;
+    let list_version = |provider: Provider| provider.version(data).max(0) as u64;
+    let (hn_pages, gh_trending, reddit_feed) =
+        (&data.hn_pages, &data.gh_trending, &data.reddit_feed);
 
     page_shell(super::DASHBOARD_CSS, html! {
         main #main-content .dashboard {
@@ -130,7 +127,7 @@ pub fn render_page(
                         }
                     },
                 ))
-                (render_hn_pages(hn_pages, &view, version))
+                (render_hn_pages(hn_pages, &view, list_version(Provider::Hn)))
             }
             section.panel.gh-panel aria-label="GitHub Trending" {
                 (panel_header(
@@ -163,7 +160,7 @@ pub fn render_page(
                         .tab-content .active[period == view.period]
                             id=(format!("gh-{period}"))
                         {
-                            (render_gh_trending(gh_trending, period, &view, version))
+                            (render_gh_trending(gh_trending, period, &view, list_version(Provider::Gh)))
                         }
                     }
                 }
@@ -184,7 +181,7 @@ pub fn render_page(
                         }
                     },
                 ))
-                (render_reddit_feed(reddit_feed, &view, version))
+                (render_reddit_feed(reddit_feed, &view, list_version(Provider::Reddit)))
             }
         }
         nav.swipe-dots aria-label="Panel navigation" {
@@ -192,17 +189,58 @@ pub fn render_page(
             button.swipe-dot.dot-gh type="button" aria-label="GitHub" {}
             button.swipe-dot.dot-reddit type="button" aria-label="Reddit" {}
         }
-        @let fetched_ts = last_fetched.timestamp() as u64;
-        footer.last-updated aria-live="polite" {
-            span.last-updated-label {
-                "updated "
-                time.last-updated-time data-ts=(fetched_ts) { (format_time_ago(fetched_ts)) }
+        footer.last-updated {
+            span.last-updated-label { "updated " }
+            @for (index, provider) in Provider::ALL.into_iter().enumerate() {
+                @if index > 0 { span.sep { (SEP) } }
+                (provider_age(provider, provider.fetched(data)))
             }
             span.sep { (SEP) }
             a.settings-link href="/settings" { "settings" }
         }
         script { (PreEscaped(super::DASHBOARD_JS)) }
     }).into_string()
+}
+
+/// One provider's age in the footer. The client re-reads `data-ts` and
+/// `data-stale-after` on its time refresh to update the text and `stale` class.
+fn provider_age(provider: Provider, fetched: DateTime<Utc>) -> Markup {
+    let (label, name) = match provider {
+        Provider::Hn => ("HN", "Hacker News"),
+        Provider::Gh => ("GH", "GitHub"),
+        Provider::Reddit => ("Reddit", "Reddit"),
+    };
+    let interval = provider.interval_secs();
+    let stale_after = interval * config::STALE_AFTER_INTERVALS;
+    let ts = fetched.timestamp().max(0) as u64;
+    let age = (Utc::now().timestamp().max(0) as u64).saturating_sub(ts);
+    let stale = ts == 0 || age > stale_after;
+    let title = format!(
+        "{name} refreshes every {}; red when older than {}",
+        format_duration(interval),
+        format_duration(stale_after)
+    );
+    html! {
+        span.provider-age .stale[stale]
+            data-provider=(provider.slug())
+            data-stale-after=(stale_after)
+            data-ts=(ts)
+            title=(title)
+        {
+            (label) " "
+            time { @if ts == 0 { "never" } @else { (format_time_ago(ts)) } }
+            span.visually-hidden.stale-label { " (stale)" }
+        }
+    }
+}
+
+/// "10 min", "3 h": whole units, for interval descriptions.
+fn format_duration(secs: u64) -> String {
+    if secs >= 3600 && secs.is_multiple_of(3600) {
+        format!("{} h", secs / 3600)
+    } else {
+        format!("{} min", secs / 60)
+    }
 }
 
 fn panel_header(

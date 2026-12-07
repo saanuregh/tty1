@@ -1,14 +1,12 @@
 use std::collections::HashMap;
-use std::sync::LazyLock;
 use std::time::Duration;
 
 use crate::client::Client;
-use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use tracing::info;
 
 use super::reddit_auth::RedditSession;
-use super::{FetchError, error_chain, text};
+use super::{FetchError, error_chain};
 use crate::config;
 
 /// Key: subreddit name (lowercase) or "all" for the merged top-N view.
@@ -336,157 +334,6 @@ fn parse_listing_json(body: &serde_json::Value) -> Result<Vec<RedditPost>, Fetch
     Ok(posts)
 }
 
-// ===== Retained: old.reddit HTML (now behind a login) =====
-
-//
-// old.reddit.com serves the listing as HTML with score and comment counts
-// exposed as `data-*` attributes on each `div.thing`. It now redirects
-// anonymous requests to a login page, so this is unused. Kept in case that
-// changes; like `fetch_subreddit`, it needs a client with browser headers.
-
-struct RedditSelectors {
-    thing: Selector,
-    title: Selector,
-}
-
-static SELECTORS: LazyLock<Option<RedditSelectors>> = LazyLock::new(|| {
-    Some(RedditSelectors {
-        thing: Selector::parse("div.thing").ok()?,
-        title: Selector::parse("a.title").ok()?,
-    })
-});
-
-#[allow(dead_code)]
-async fn scrape_subreddit(client: &Client, subreddit: &str) -> Result<Vec<RedditPost>, FetchError> {
-    let url = format!(
-        // +5 margin for stickied/promoted/deleted rows filtered out during parsing.
-        "https://old.reddit.com/r/{}/hot/?limit={}",
-        subreddit,
-        config::REDDIT_POSTS_PER_SUB + 5
-    );
-
-    let html = client
-        .get(&url)
-        .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?;
-
-    // spawn_blocking: scraper HTML parsing is CPU-bound.
-    let posts = tokio::task::spawn_blocking(move || parse_listing_html(&html)).await??;
-    Ok(posts)
-}
-
-fn parse_listing_html(html: &str) -> Result<Vec<RedditPost>, FetchError> {
-    let Some(sel) = SELECTORS.as_ref() else {
-        tracing::error!("reddit: CSS selectors failed to parse");
-        return Err(FetchError::EmptyPage);
-    };
-
-    let document = Html::parse_document(html);
-
-    // Detect stale markup / block pages: a valid listing always has thing rows.
-    if document.select(&sel.thing).next().is_none() && html.len() > 1000 {
-        tracing::error!(
-            html_len = html.len(),
-            "reddit: 0 things matched on non-empty page — markup changed or IP blocked"
-        );
-        return Err(FetchError::EmptyPage);
-    }
-
-    let mut posts = Vec::with_capacity(config::REDDIT_POSTS_PER_SUB);
-    for thing in document.select(&sel.thing) {
-        let el = thing.value();
-
-        // Mirror the JSON filter: drop ads, stickied announcements, and deleted authors.
-        if el.attr("data-promoted") == Some("true") {
-            continue;
-        }
-        let stickied = el
-            .attr("class")
-            .is_some_and(|c| c.split_whitespace().any(|x| x == "stickied"));
-        if stickied {
-            continue;
-        }
-        let author = el.attr("data-author").unwrap_or_default();
-        if author.is_empty() || author == "[deleted]" {
-            continue;
-        }
-
-        let Some(title) = thing
-            .select(&sel.title)
-            .next()
-            .map(text)
-            .filter(|t| !t.is_empty())
-        else {
-            continue;
-        };
-
-        let domain = el.attr("data-domain").unwrap_or_default().to_string();
-        let is_self = domain.starts_with("self.");
-
-        let post = RedditPost {
-            title,
-            url: el.attr("data-url").unwrap_or_default().to_string(),
-            permalink: el.attr("data-permalink").unwrap_or_default().to_string(),
-            subreddit: el.attr("data-subreddit").unwrap_or_default().to_string(),
-            score: el
-                .attr("data-score")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0),
-            author: author.to_string(),
-            // data-timestamp is epoch milliseconds; created_at is epoch seconds.
-            created_at: el
-                .attr("data-timestamp")
-                .and_then(|s| s.parse::<i64>().ok())
-                .unwrap_or(0) as f64
-                / 1000.0,
-            comment_count: el
-                .attr("data-comments-count")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0),
-            domain,
-            is_self,
-            stickied: false,
-        }
-        .finalize();
-
-        posts.push(post);
-        if posts.len() >= config::REDDIT_POSTS_PER_SUB {
-            break;
-        }
-    }
-
-    Ok(posts)
-}
-
-// ===== Retained: public JSON API (disabled by Reddit) =====
-//
-// Reddit shut down the public .json endpoint (it now 403s), so this is unused
-// and `fetch_listing` (OAuth API) is the live source. Kept in case Reddit
-// re-enables it. Reviving it needs a client with browser headers: the Reddit
-// client now sends only the Android headers added per request.
-#[allow(dead_code)]
-async fn fetch_subreddit(client: &Client, subreddit: &str) -> Result<Vec<RedditPost>, FetchError> {
-    let url = format!(
-        // Public .json endpoint avoids OAuth complexity. +5 margin for stickied/deleted posts filtered below.
-        "https://www.reddit.com/r/{}/hot.json?limit={}&raw_json=1",
-        subreddit,
-        config::REDDIT_POSTS_PER_SUB + 5
-    );
-
-    let body: serde_json::Value = client
-        .get(&url)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-
-    parse_listing_json(&body)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -731,20 +578,5 @@ mod tests {
             .collect();
         let feed = RedditFeed::from([("rust".to_string(), posts)]);
         assert_eq!(build_all_view(&feed).len(), config::REDDIT_ALL_VIEW_LIMIT);
-    }
-
-    #[test]
-    fn blocked_page_is_an_error() {
-        let html = format!("<html><body>{}</body></html>", "x".repeat(1200));
-        assert!(matches!(
-            parse_listing_html(&html),
-            Err(FetchError::EmptyPage)
-        ));
-    }
-
-    #[test]
-    fn short_empty_page_is_not_an_error() {
-        let posts = parse_listing_html("<html><body></body></html>").unwrap();
-        assert!(posts.is_empty());
     }
 }
