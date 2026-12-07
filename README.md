@@ -100,7 +100,7 @@ All optional — the app runs with sensible defaults:
 
 ## Architecture
 
-Background workers scrape Hacker News and GitHub every 8 hours and Reddit about every 2 hours, and store the results in an `ArcSwap`-backed shared state. Every list is pre-rendered and pre-compressed (gzip + zstd) into a fragment when that provider's data changes. `GET /` returns the prebuilt default shell plus the selected lists (from a query or the `tty1_*` view cookies); the client fetches other lists from `/f/...` on first use. Non-default views and custom lists render on demand with a bounded number of blocking render slots; the default request path only selects an encoding and clones prebuilt `Bytes`.
+Background workers scrape Hacker News every 10 minutes, GitHub every 3 hours, and Reddit about every 2 hours, and store the results in an `ArcSwap`-backed shared state. Every list is pre-rendered and pre-compressed (gzip + zstd) into a fragment when that provider's data changes. `GET /` returns the prebuilt default shell plus the selected lists (from a query or the `tty1_*` view cookies); the client fetches other lists from `/f/...` on first use. Non-default views and custom lists render on demand with a bounded number of blocking render slots; the default request path only selects an encoding and clones prebuilt `Bytes`.
 
 The providers run concurrently and fail independently. Failure is tracked per key — per HN page, per GitHub language and period, per subreddit — so a single dead subreddit keeps its previous posts instead of blanking the panel. A genuinely empty listing is accepted as real data, but an empty Hacker News page or a page that loads with no rows is reported as an error, because that means an API hiccup, block page, or stale selector. There are no retries: a failed fetch fails fast, and the retained snapshot covers it.
 
@@ -119,7 +119,8 @@ Axum server (:3000)
   └── GET /api/version       → snapshot timestamp + ETag for the client poll
 
 Background tasks (Tokio)
-  ├── Scraper (8 h) → HN and GitHub fetch concurrently; each publishes and re-renders as it finishes
+  ├── HN scraper (10 min) → Firebase API → merge per key → publish and re-render
+  ├── GitHub scraper (3 h; weekly/monthly every 12 h) → paced Trending page loads → merge per key → publish and re-render
   ├── Reddit scraper (~2 h) → random subset via Reddit's OAuth API → merge per key
   └── Shell refresh (1 min) → re-render relative timestamps only
 ```
@@ -131,7 +132,8 @@ All configuration lives in `src/config.rs` as compile-time constants. Key values
 | Constant                      | Default | Description                                                            |
 | ----------------------------- | ------- | ---------------------------------------------------------------------- |
 | `DEFAULT_PORT`                | `3000`  | Server port (overridden by `PORT` env var)                             |
-| `SCRAPE_INTERVAL_SECS`        | `28800` | Time between Hacker News and GitHub refreshes                          |
+| `HN_SCRAPE_INTERVAL_SECS`     | `600`   | Time between Hacker News refreshes                                     |
+| `GITHUB_SCRAPE_INTERVAL_SECS` | `10800` | Time between GitHub refreshes                                          |
 | `REDDIT_SCRAPE_INTERVAL_SECS` | `7200`  | Time between Reddit refreshes                                          |
 | `HTML_REFRESH_SECS`           | `60`    | Time between shell re-renders (fragments rebuild on data changes only) |
 | `HN_STORIES_PER_PAGE`         | `30`    | Stories shown per HN page                                              |

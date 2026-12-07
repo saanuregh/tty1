@@ -79,9 +79,11 @@ pub async fn fetch_trending(
     Ok(repos)
 }
 
-pub async fn fetch_all_trending(client: &Client) -> GhFetch {
+/// Fetches every language for each of `periods`.
+pub async fn fetch_all_trending(client: &Client, periods: &[&str]) -> GhFetch {
     tracing::info!(
         languages = config::GITHUB_LANGUAGES.len(),
+        ?periods,
         "github: fetching"
     );
 
@@ -97,7 +99,7 @@ pub async fn fetch_all_trending(client: &Client) -> GhFetch {
     let mut trending = GhFetch::new();
     let mut first = true;
     for (name, slug) in languages {
-        for &period in config::GITHUB_PERIODS {
+        for &period in periods {
             if !first {
                 jittered_delay(
                     config::GITHUB_REQUEST_INTERVAL_MS,

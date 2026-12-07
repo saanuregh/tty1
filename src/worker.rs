@@ -15,26 +15,59 @@ use crate::providers::{FetchError, error_chain, github, hackernews, reddit};
 use crate::render::View;
 use crate::state::StateStore;
 
-/// Two loops write the shared snapshot: HN + GitHub, and Reddit. Each holds
-/// this across load-merge-store-save so neither overwrites the other's update.
+/// Each provider loop (HN, GitHub, Reddit) writes the shared snapshot. Each
+/// holds this across load-merge-store-save so none overwrites another's update.
 /// Held only for synchronous work, never across an await.
 static SNAPSHOT_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-/// HN and GitHub. Each provider fails independently — a single provider
-/// outage never blocks the others. Reddit runs in `run_reddit_scraper`.
-pub async fn run_scraper(
+/// HN on its own loop: the API is fast and unlimited, so it refreshes far more
+/// often than GitHub.
+pub async fn run_hn_scraper(
     data: SharedData,
     html: SharedHtml,
     fragments: SharedFragments,
     client: Client,
-    interval: Duration,
     story_count: usize,
     store: StateStore,
 ) {
+    let interval = Duration::from_secs(config::HN_SCRAPE_INTERVAL_SECS);
     loop {
-        fetch_and_update(&data, &html, &fragments, &client, story_count, &store).await;
-        let sleep_dur = jittered_interval(interval, config::SCRAPE_JITTER_SECS);
-        tracing::debug!(sleep_secs = sleep_dur.as_secs(), "next scrape");
+        let fresh = hackernews::fetch_all_pages(&client, story_count).await;
+        if publish_hn(&data, fresh, &store) {
+            rebuild_snapshots(&data, &html, &fragments).await;
+        }
+        let sleep_dur = jittered_interval(interval, config::HN_SCRAPE_JITTER_SECS);
+        tracing::debug!(sleep_secs = sleep_dur.as_secs(), "next hn scrape");
+        tokio::time::sleep(sleep_dur).await;
+    }
+}
+
+/// GitHub on its own, slower loop: Trending changes a few times a day and
+/// GitHub blocks heavy scraping.
+pub async fn run_github_scraper(
+    data: SharedData,
+    html: SharedHtml,
+    fragments: SharedFragments,
+    client: Client,
+    store: StateStore,
+) {
+    let interval = Duration::from_secs(config::GITHUB_SCRAPE_INTERVAL_SECS);
+    let slow_interval = Duration::from_secs(config::GITHUB_SLOW_PERIODS_INTERVAL_SECS);
+    let mut last_full_fetch: Option<Instant> = None;
+    loop {
+        let full = last_full_fetch.is_none_or(|at| at.elapsed() >= slow_interval);
+        let periods = if full {
+            last_full_fetch = Some(Instant::now());
+            config::GITHUB_PERIODS
+        } else {
+            config::GITHUB_FREQUENT_PERIODS
+        };
+        let fresh = github::fetch_all_trending(&client, periods).await;
+        if publish_gh(&data, fresh, &store) {
+            rebuild_snapshots(&data, &html, &fragments).await;
+        }
+        let sleep_dur = jittered_interval(interval, config::GITHUB_SCRAPE_JITTER_SECS);
+        tracing::debug!(sleep_secs = sleep_dur.as_secs(), "next github scrape");
         tokio::time::sleep(sleep_dur).await;
     }
 }
@@ -194,35 +227,6 @@ where
     (merged, fresh_count)
 }
 
-async fn fetch_and_update(
-    data: &SharedData,
-    html: &SharedHtml,
-    fragments: &SharedFragments,
-    client: &Client,
-    story_count: usize,
-    store: &StateStore,
-) {
-    tracing::info!("scrape cycle starting");
-
-    // Publish and render each provider as it finishes. HN is ready in seconds,
-    // GitHub paces 54 requests, so waiting for both would leave the page on the
-    // loading screen for over a minute.
-    tokio::join!(
-        async {
-            let fresh = hackernews::fetch_all_pages(client, story_count).await;
-            if publish_hn(data, fresh, store) {
-                rebuild_snapshots(data, html, fragments).await;
-            }
-        },
-        async {
-            let fresh = github::fetch_all_trending(client).await;
-            if publish_gh(data, fresh, store) {
-                rebuild_snapshots(data, html, fragments).await;
-            }
-        },
-    );
-}
-
 /// Strictly increasing, so two publishes in one wall-clock second still get
 /// distinct versions and ETags.
 fn next_fetched(current: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
@@ -269,7 +273,7 @@ fn publish_gh(data: &SharedData, fresh: github::GhFetch, store: &StateStore) -> 
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let current = data.load();
-    let (gh_trending, gh_ok) = merge_keyed(fresh, &current.gh_trending, "github");
+    let (gh_trending, gh_ok) = merge_github(fresh, &current.gh_trending);
 
     if !gh_trending.is_empty() && gh_ok == 0 {
         tracing::error!(
@@ -353,6 +357,30 @@ async fn fetch_and_update_reddit(
 /// `merge_keyed` over the fetched subreddits, then every configured subreddit
 /// this cycle skipped keeps its previous posts. Unconfigured keys drop. The
 /// "all" view is rebuilt last so it draws on retained data too.
+/// Like `merge_keyed`, but a configured list skipped this cycle (a slow
+/// period) keeps its previous repos instead of being dropped.
+fn merge_github(
+    fresh: github::GhFetch,
+    current: &std::collections::HashMap<(String, String), Vec<github::TrendingRepo>>,
+) -> (
+    std::collections::HashMap<(String, String), Vec<github::TrendingRepo>>,
+    usize,
+) {
+    let (mut merged, fresh_count) = merge_keyed(fresh, current, "github");
+    let languages = std::iter::once(config::FILTER_ALL)
+        .chain(config::GITHUB_LANGUAGES.iter().map(|&(name, _)| name));
+    for language in languages {
+        for &period in config::GITHUB_PERIODS {
+            let key = (period.to_string(), language.to_string());
+            if let Entry::Vacant(slot) = merged.entry(key) {
+                let previous = current.get(slot.key()).cloned().unwrap_or_default();
+                slot.insert(previous);
+            }
+        }
+    }
+    (merged, fresh_count)
+}
+
 fn merge_reddit(
     fresh: RedditFetch,
     current: &RedditFeed,
@@ -474,6 +502,44 @@ mod tests {
         let (merged, _) = merge_reddit(fresh, &previous_feed(), &["rust", "zig"]);
         let scores: Vec<i64> = merged["all"].iter().map(|p| p.score).collect();
         assert_eq!(scores, vec![10, 2]);
+    }
+
+    fn repos(name: &str) -> Vec<github::TrendingRepo> {
+        vec![github::TrendingRepo {
+            author: "a".into(),
+            name: name.into(),
+            url: String::new(),
+            description: String::new(),
+            language: None,
+            language_color: None,
+            stars: 1,
+            forks: 0,
+            period_stars: String::new(),
+        }]
+    }
+
+    fn gh_key(period: &str, language: &str) -> (String, String) {
+        (period.to_string(), language.to_string())
+    }
+
+    #[test]
+    fn github_merge_keeps_skipped_periods() {
+        let previous = HashMap::from([
+            (gh_key("daily", "Rust"), repos("old-daily")),
+            (gh_key("weekly", "Rust"), repos("old-weekly")),
+            (gh_key("weekly", "Removed"), repos("gone")),
+        ]);
+        let fresh = github::GhFetch::from([(gh_key("daily", "Rust"), Ok(repos("new-daily")))]);
+        let (merged, ok) = merge_github(fresh, &previous);
+        assert_eq!(ok, 1);
+        assert_eq!(merged[&gh_key("daily", "Rust")][0].name, "new-daily");
+        assert_eq!(
+            merged[&gh_key("weekly", "Rust")][0].name,
+            "old-weekly",
+            "skipped period keeps previous repos"
+        );
+        assert!(merged[&gh_key("monthly", "Rust")].is_empty());
+        assert!(!merged.contains_key(&gh_key("weekly", "Removed")));
     }
 
     #[test]

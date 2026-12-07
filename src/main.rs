@@ -30,13 +30,19 @@ async fn main() {
     let mut workers = Vec::new();
     let scrapers = config::scrapers_enabled();
     if scrapers {
-        workers.push(tokio::spawn(worker::run_scraper(
+        workers.push(tokio::spawn(worker::run_hn_scraper(
+            data.clone(),
+            html.clone(),
+            fragments.clone(),
+            clients.direct.clone(),
+            config::HN_STORIES_PER_PAGE,
+            store.clone(),
+        )));
+        workers.push(tokio::spawn(worker::run_github_scraper(
             data.clone(),
             html.clone(),
             fragments.clone(),
             clients.direct,
-            Duration::from_secs(config::SCRAPE_INTERVAL_SECS),
-            config::HN_STORIES_PER_PAGE,
             store.clone(),
         )));
     } else {

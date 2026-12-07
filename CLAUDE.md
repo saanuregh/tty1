@@ -45,7 +45,7 @@ src/
   csp.rs           # CSP header: SHA-256 hashes of every inline script, built once at startup
   cache.rs         # ArcSwap-backed data, shell, and per-list fragment snapshots; compression; ETags
   state.rs         # persisted feed + Reddit session (versioned JSON, atomic replace, restored at startup)
-  worker.rs        # HN/GitHub scraper (8 h, published per provider), Reddit scraper (~2 h), shell refresher (1 min)
+  worker.rs        # HN scraper (10 min), GitHub scraper (daily 3 h, weekly/monthly 12 h), Reddit scraper (~2 h), shell refresher (1 min)
   client.rs        # HTTP client (tracing, browser emulation, proxy support)
   render/
     mod.rs         # re-exports: render_page, fragment renderers, View, render_settings_page, render_loading_page
@@ -103,7 +103,7 @@ tsconfig.json      # strict browser TypeScript config
 - **Batched concurrent fetching**: `futures::stream::iter(...).map(fetch).buffered(N)` limits concurrency per provider.
 - **Browser emulation**: `client.rs` sets Chrome User-Agent and Client Hints headers on the direct client to avoid bot detection from GitHub. The Reddit client sends no Chrome headers.
 - **Reddit as the Android app**: old.reddit and the public `.json` endpoints now require a login. `reddit_auth::RedditSession` gets an anonymous token from the official Android app's OAuth flow (the one Redlib uses) and reads `oauth.reddit.com`. It keeps one random device identity per 24 h token and picks a new one on renewal or after a 401. The old.reddit scraper and public `.json` fetch stay as dead code.
-- **Reddit pacing**: `worker::run_reddit_scraper` runs its own loop. Each cycle fetches a shuffled random subset of subreddits (`reddit::plan_cycle`, which always includes subreddits with no posts yet), with uneven gaps and occasional long pauses, and waits out a nearly spent rate-limit window. `worker::merge_reddit` keeps the previous posts of skipped subreddits. Both loops write the snapshot under `SNAPSHOT_WRITE_LOCK`. On a cold start HN publishes after ~2 s and GitHub after its paced request loop; Reddit panels fill after the first Reddit cycle. Each publish re-renders, and the `/api/version` poll swaps the new fragments in.
+- **Reddit pacing**: `worker::run_reddit_scraper` runs its own loop. Each cycle fetches a shuffled random subset of subreddits (`reddit::plan_cycle`, which always includes subreddits with no posts yet), with uneven gaps and occasional long pauses, and waits out a nearly spent rate-limit window. `worker::merge_reddit` keeps the previous posts of skipped subreddits. All three provider loops write the snapshot under `SNAPSHOT_WRITE_LOCK`. On a cold start HN publishes after ~2 s and GitHub after its paced request loop; Reddit panels fill after the first Reddit cycle. Each publish re-renders, and the `/api/version` poll swaps the new fragments in.
 - **No request retries**: a failed fetch fails fast — provider errors are absorbed by per-key last-good data, so retrying (and hammering rate-limited endpoints like Reddit) buys nothing.
 - **OpenSSL, vendored only for release images**: Reddit and GitHub fingerprint TLS and block rustls. Local builds use `native-tls` with the platform TLS stack (OpenSSL on Linux); the `vendored-tls` cargo feature statically links OpenSSL for the distroless Docker image. Release builds use `lto = "thin"` and parallel codegen units; the app is I/O-bound, so fat LTO bought nothing but build time.
 
@@ -121,5 +121,5 @@ tsconfig.json      # strict browser TypeScript config
 - **Add a subreddit**: append to `REDDIT_SUBREDDITS` in `config.rs`; its fragment key is generated automatically
 - **Add a GitHub language**: append `("Display Name", "url-slug")` to `GITHUB_LANGUAGES` in `config.rs`; fragment keys and options are generated automatically
 - **Add a new HN page**: append `("label", "api_endpoint")` to `HN_PAGES` in `config.rs`; the fragment key and UI filter are generated automatically
-- **Change scrape interval**: update `SCRAPE_INTERVAL_SECS` (HN, GitHub) or `REDDIT_SCRAPE_INTERVAL_SECS` in `config.rs`
+- **Change scrape interval**: update `HN_SCRAPE_INTERVAL_SECS`, `GITHUB_SCRAPE_INTERVAL_SECS`, or `REDDIT_SCRAPE_INTERVAL_SECS` in `config.rs`
 - **Add a new provider**: create `src/providers/new.rs` returning `HashMap<K, Result<Vec<T>, FetchError>>`, add the stored type to `DataSnapshot` in `cache.rs`, add the fetch, `merge_keyed`, publish/rebuild path in `worker.rs` (and carry the field through `fetch_and_update_reddit`), add a fragment renderer + `/f/` route + `FragmentSnapshot` entries, and add the panel + client fragment key in `render/dashboard.rs` and the relevant `src/static/js/` module

@@ -57,8 +57,6 @@ pub fn scrapers_enabled() -> bool {
 pub const FILTER_ALL: &str = "all";
 
 // -- Server --
-pub const SCRAPE_INTERVAL_SECS: u64 = 28800;
-pub const SCRAPE_JITTER_SECS: u64 = 300;
 pub const HTML_REFRESH_SECS: u64 = 60;
 pub const LOADING_PAGE_TTL_SECS: u64 = 3;
 pub const HANDLER_TIMEOUT_SECS: u64 = 10;
@@ -71,6 +69,10 @@ pub const ZSTD_LEVEL: i32 = 6;
 
 // -- Hacker News --
 pub const HN_API_BASE: &str = "https://hacker-news.firebaseio.com/v0";
+/// The front page turns over within minutes, and the API publishes no rate
+/// limit; one cycle is about 93 requests.
+pub const HN_SCRAPE_INTERVAL_SECS: u64 = 600;
+pub const HN_SCRAPE_JITTER_SECS: u64 = 60;
 pub const HN_STORIES_PER_PAGE: usize = 30;
 pub const HN_CONCURRENT_FETCHES: usize = 10;
 pub const HN_PAGES: &[(&str, &str)] = &[
@@ -81,6 +83,10 @@ pub const HN_PAGES: &[(&str, &str)] = &[
 
 // -- GitHub --
 pub const GITHUB_TRENDING_URL: &str = "https://github.com/trending";
+/// Trending recomputes a few times a day, and GitHub blocks heavy scraping;
+/// one cycle is 54 paced page loads.
+pub const GITHUB_SCRAPE_INTERVAL_SECS: u64 = 10_800;
+pub const GITHUB_SCRAPE_JITTER_SECS: u64 = 900;
 /// GitHub applies secondary limits to bursty unauthenticated scraping; pace requests.
 /// More tolerant than Reddit, so faster (2/s) — still finishes under the Reddit leg.
 pub const GITHUB_REQUEST_INTERVAL_MS: u64 = 500;
@@ -88,6 +94,10 @@ pub const GITHUB_REQUEST_INTERVAL_MS: u64 = 500;
 pub const GITHUB_REQUEST_JITTER_MS: u64 = 150;
 pub const GITHUB_REPOS_PER_PAGE: usize = 25;
 pub const GITHUB_PERIODS: &[&str] = &["daily", "weekly", "monthly"];
+/// Fetched every cycle. The other periods move slowly, so they are fetched
+/// only every `GITHUB_SLOW_PERIODS_INTERVAL_SECS` (and on the first cycle).
+pub const GITHUB_FREQUENT_PERIODS: &[&str] = &["daily"];
+pub const GITHUB_SLOW_PERIODS_INTERVAL_SECS: u64 = 43_200;
 pub const GITHUB_LANGUAGES: &[(&str, &str)] = &[
     ("Rust", "rust"),
     ("Go", "go"),
@@ -148,8 +158,8 @@ pub const REDDIT_SUBREDDITS: &[&str] = &[
     "docker",
     "netsec",
 ];
-/// Reddit runs its own loop, shorter than `SCRAPE_INTERVAL_SECS`, so a random
-/// subset per cycle still keeps every subreddit reasonably fresh.
+/// Each cycle fetches only a random subset, so a 2 h loop still keeps every
+/// subreddit reasonably fresh.
 pub const REDDIT_SCRAPE_INTERVAL_SECS: u64 = 7200;
 pub const REDDIT_SCRAPE_JITTER_SECS: u64 = 900;
 /// Each cycle fetches a random share of `REDDIT_SUBREDDITS`, in this range.
