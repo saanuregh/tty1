@@ -1,7 +1,7 @@
 // Must stay .jsonc: Biome reads biome.json as strict JSON, so a comment there
 // is a configuration error.
 {
-	"$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+	"$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
 	"vcs": {
 		"enabled": true,
 		"clientKind": "git",

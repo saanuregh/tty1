@@ -75,28 +75,28 @@ On systems with a system Chromium, set `CHROME_PATH=/path/to/chromium` instead o
 
 All optional — the app runs with sensible defaults:
 
-| Variable | Default | Description |
-|---|---|---|
-| `PORT` | `3000` | Server listen port |
-| `RUST_LOG` | `info` | Log verbosity (e.g. `tty1=debug,info`) |
-| `REDDIT_PROXY` | — | Proxy URL for Reddit requests only (http/https/socks5/socks5h) |
-| `DISABLE_REDDIT` | — | Set to `1` to skip the Reddit worker and ignored Reddit live tests during testing or offline development |
-| `DISABLE_SCRAPERS` | — | Set to `1` to skip all background scrapers; used by the browser smoke test |
-| `STATE_DIR` | `state` | Directory for the persisted snapshot and Reddit session. An unwritable path only costs a cold start |
+| Variable           | Default | Description                                                                                              |
+| ------------------ | ------- | -------------------------------------------------------------------------------------------------------- |
+| `PORT`             | `3000`  | Server listen port                                                                                       |
+| `RUST_LOG`         | `info`  | Log verbosity (e.g. `tty1=debug,info`)                                                                   |
+| `REDDIT_PROXY`     | —       | Proxy URL for Reddit requests only (http/https/socks5/socks5h)                                           |
+| `DISABLE_REDDIT`   | —       | Set to `1` to skip the Reddit worker and ignored Reddit live tests during testing or offline development |
+| `DISABLE_SCRAPERS` | —       | Set to `1` to skip all background scrapers; used by the browser smoke test                               |
+| `STATE_DIR`        | `state` | Directory for the persisted snapshot and Reddit session. An unwritable path only costs a cold start      |
 
 ## API
 
-| Endpoint | Description |
-|---|---|
-| `GET /` | Shell + the selected lists (or a cookie/query view), pre-compressed with ETag support |
-| `GET /f/hn/{page}` | One Hacker News list fragment |
-| `GET /f/gh/{period}/{lang}` | One GitHub Trending list fragment |
-| `GET /f/reddit/{sub}` | One subreddit list fragment |
-| `GET /f/reddit/all?subs=…` | Private merged list for selected subreddits |
-| `GET /f/gh/{period}/mine?langs=…` | Private merged list for selected languages |
-| `GET /settings` | Settings page (theme, panel order, filters) |
-| `GET /api/health` | `200` if data is loaded, `503` while still fetching |
-| `GET /api/version` | `last_fetched` and `etag` of the current snapshot, for the auto-update poll |
+| Endpoint                          | Description                                                                           |
+| --------------------------------- | ------------------------------------------------------------------------------------- |
+| `GET /`                           | Shell + the selected lists (or a cookie/query view), pre-compressed with ETag support |
+| `GET /f/hn/{page}`                | One Hacker News list fragment                                                         |
+| `GET /f/gh/{period}/{lang}`       | One GitHub Trending list fragment                                                     |
+| `GET /f/reddit/{sub}`             | One subreddit list fragment                                                           |
+| `GET /f/reddit/all?subs=…`        | Private merged list for selected subreddits                                           |
+| `GET /f/gh/{period}/mine?langs=…` | Private merged list for selected languages                                            |
+| `GET /settings`                   | Settings page (theme, panel order, filters)                                           |
+| `GET /api/health`                 | `200` if data is loaded, `503` while still fetching                                   |
+| `GET /api/version`                | `last_fetched` and `etag` of the current snapshot, for the auto-update poll           |
 
 ## Architecture
 
@@ -128,17 +128,17 @@ Background tasks (Tokio)
 
 All configuration lives in `src/config.rs` as compile-time constants. Key values:
 
-| Constant | Default | Description |
-|---|---|---|
-| `DEFAULT_PORT` | `3000` | Server port (overridden by `PORT` env var) |
-| `SCRAPE_INTERVAL_SECS` | `28800` | Time between Hacker News and GitHub refreshes |
-| `REDDIT_SCRAPE_INTERVAL_SECS` | `7200` | Time between Reddit refreshes |
-| `HTML_REFRESH_SECS` | `60` | Time between shell re-renders (fragments rebuild on data changes only) |
-| `HN_STORIES_PER_PAGE` | `30` | Stories shown per HN page |
-| `GITHUB_REPOS_PER_PAGE` | `25` | Repos shown per GitHub language |
-| `REDDIT_POSTS_PER_SUB` | `30` | Posts fetched per subreddit |
-| `REDDIT_ALL_VIEW_LIMIT` | `100` | Max posts in merged "all" view |
-| `CUSTOM_LIST_LIMIT` | `100` | Max items in a private custom list |
+| Constant                      | Default | Description                                                            |
+| ----------------------------- | ------- | ---------------------------------------------------------------------- |
+| `DEFAULT_PORT`                | `3000`  | Server port (overridden by `PORT` env var)                             |
+| `SCRAPE_INTERVAL_SECS`        | `28800` | Time between Hacker News and GitHub refreshes                          |
+| `REDDIT_SCRAPE_INTERVAL_SECS` | `7200`  | Time between Reddit refreshes                                          |
+| `HTML_REFRESH_SECS`           | `60`    | Time between shell re-renders (fragments rebuild on data changes only) |
+| `HN_STORIES_PER_PAGE`         | `30`    | Stories shown per HN page                                              |
+| `GITHUB_REPOS_PER_PAGE`       | `25`    | Repos shown per GitHub language                                        |
+| `REDDIT_POSTS_PER_SUB`        | `30`    | Posts fetched per subreddit                                            |
+| `REDDIT_ALL_VIEW_LIMIT`       | `100`   | Max posts in merged "all" view                                         |
+| `CUSTOM_LIST_LIMIT`           | `100`   | Max items in a private custom list                                     |
 
 ## Credits
 

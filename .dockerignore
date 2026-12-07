@@ -2,7 +2,7 @@ target/
 .git/
 .gitignore
 .dockerignore
-.mise.toml
+mise.toml
 .env
 .env.*
 state/

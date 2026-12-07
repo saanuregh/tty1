@@ -1,9 +1,9 @@
 [tools]
-rust = { version = "1.99", components = ["rust-analyzer", "clippy", "rustfmt"] }
-tombi = "1.8"
-hk = "2.7"
-biome = "2.5"
-bun = "1.4.4"
+rust = { version = "1.100.1", components = ["rust-analyzer", "clippy", "rustfmt"] }
+tombi = "1.11.3"
+hk = "2.14.0"
+biome = "2.6.9"
+bun = "1.4.5"
 
 [env]
 _.file = ".env"
@@ -20,7 +20,7 @@ run = "cargo run --release"
 description = "Format all files"
 run = [
   "cargo fmt",
-  "tombi format Cargo.toml .mise.toml",
+  "tombi format Cargo.toml mise.toml",
   "biome format --write",
 ]
 
@@ -28,7 +28,7 @@ run = [
 description = "Check formatting without writing"
 run = [
   "cargo fmt --check",
-  "tombi format --check Cargo.toml .mise.toml",
+  "tombi format --check Cargo.toml mise.toml",
   "biome format",
 ]
 

@@ -6,6 +6,12 @@ rust-version = "1.99"
 description = "Fast, minimal dashboard aggregating trending content from Hacker News, GitHub, and Reddit"
 license = "MIT"
 
+[features]
+default = []
+# Statically link OpenSSL for distroless/published images. Local builds use the
+# system OpenSSL and skip compiling openssl-src.
+vendored-tls = ["reqwest/native-tls-vendored"]
+
 [dependencies]
 arc-swap = "1"
 axum = "0.8"
@@ -50,12 +56,6 @@ tower-http = {
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 zstd = { version = "0.14", default-features = false }
-
-[features]
-default = []
-# Statically link OpenSSL for distroless/published images. Local builds use the
-# system OpenSSL and skip compiling openssl-src.
-vendored-tls = ["reqwest/native-tls-vendored"]
 
 [profile.release]
 opt-level = "z"

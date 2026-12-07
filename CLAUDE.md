@@ -14,7 +14,7 @@ mise run typecheck         # type-check frontend TypeScript with Bun
 mise run browser-test      # Playwright smoke test; needs Playwright or CHROME_PATH
 ```
 
-Task runner and tool versions live in `.mise.toml`. The `hk` pre-commit hook in
+Task runner and tool versions live in `mise.toml`. The `hk` pre-commit hook in
 `hk.pkl` invokes `mise run fmt-check` and `mise run lint`, so use those before
 committing. Biome config is `biome.jsonc` — it must keep the `.jsonc`
 extension, because Biome reads `biome.json` as strict JSON and a comment there
@@ -26,14 +26,14 @@ Set `RUST_LOG=tty1=debug,info` for verbose logging.
 
 All optional — the app runs with sensible defaults and no configuration:
 
-| Variable | Default | Description |
-|---|---|---|
-| `PORT` | `3000` | Server listen port |
-| `RUST_LOG` | `info` | Log verbosity (e.g. `tty1=debug,info`) |
-| `REDDIT_PROXY` | — | Proxy URL for Reddit requests only (http/https/socks5/socks5h) |
-| `DISABLE_REDDIT` | — | Set to `1` to skip the Reddit worker and ignored Reddit live tests during testing or offline development |
-| `DISABLE_SCRAPERS` | — | Set to `1` to skip all background scrapers; used by the browser smoke test |
-| `STATE_DIR` | `state` | Directory for the persisted snapshot and Reddit session |
+| Variable           | Default | Description                                                                                              |
+| ------------------ | ------- | -------------------------------------------------------------------------------------------------------- |
+| `PORT`             | `3000`  | Server listen port                                                                                       |
+| `RUST_LOG`         | `info`  | Log verbosity (e.g. `tty1=debug,info`)                                                                   |
+| `REDDIT_PROXY`     | —       | Proxy URL for Reddit requests only (http/https/socks5/socks5h)                                           |
+| `DISABLE_REDDIT`   | —       | Set to `1` to skip the Reddit worker and ignored Reddit live tests during testing or offline development |
+| `DISABLE_SCRAPERS` | —       | Set to `1` to skip all background scrapers; used by the browser smoke test                               |
+| `STATE_DIR`        | `state` | Directory for the persisted snapshot and Reddit session                                                  |
 
 ## Project Structure
 
