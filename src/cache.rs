@@ -10,6 +10,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 
 use crate::config;
+use crate::list_age::list_age;
 use crate::providers::github::GhTrending;
 use crate::providers::hackernews::HnPages;
 use crate::providers::reddit::RedditFeed;
@@ -28,6 +29,8 @@ pub struct DataSnapshot {
     pub gh_full_fetched: DateTime<Utc>,
     /// The newest provider time; versions the shell.
     pub last_fetched: DateTime<Utc>,
+    /// When each list (fragment key) last updated; see `list_age`.
+    pub list_fetched: HashMap<String, DateTime<Utc>>,
 }
 
 impl DataSnapshot {
@@ -41,6 +44,7 @@ impl DataSnapshot {
             reddit_fetched: DateTime::UNIX_EPOCH,
             gh_full_fetched: DateTime::UNIX_EPOCH,
             last_fetched: DateTime::UNIX_EPOCH,
+            list_fetched: HashMap::new(),
         }
     }
 }
@@ -78,19 +82,18 @@ impl Provider {
         self.fetched(data).timestamp()
     }
 
-    pub fn interval_secs(self) -> u64 {
-        match self {
-            Provider::Hn => config::HN_SCRAPE_INTERVAL_SECS,
-            Provider::Gh => config::GITHUB_SCRAPE_INTERVAL_SECS,
-            Provider::Reddit => config::REDDIT_SCRAPE_INTERVAL_SECS,
-        }
-    }
-
     fn index(self) -> usize {
         self as usize
     }
 
-    fn owns_key(self, key: &str) -> bool {
+    /// The provider whose lists use this key's prefix.
+    pub fn of_key(key: &str) -> Option<Provider> {
+        Provider::ALL
+            .into_iter()
+            .find(|provider| provider.owns_key(key))
+    }
+
+    pub fn owns_key(self, key: &str) -> bool {
         key.strip_prefix(self.slug())
             .is_some_and(|rest| rest.starts_with(':'))
     }
@@ -220,8 +223,13 @@ fn render_provider(
     match provider {
         Provider::Hn => {
             for &(name, _) in config::HN_PAGES {
-                let html = render::render_hn_fragment(name, data.hn_pages.get(name), attr_version)
-                    .into_string();
+                let html = render::render_hn_fragment(
+                    name,
+                    data.hn_pages.get(name),
+                    attr_version,
+                    list_age(data, &hn_key(name)),
+                )
+                .into_string();
                 insert_fragment(fragments, hn_key(name), html, version);
             }
         }
@@ -232,9 +240,13 @@ fn render_provider(
                     .map(|&(name, _)| name.to_lowercase())
                     .chain(std::iter::once(config::FILTER_ALL.to_string()));
                 for lang in langs {
-                    let Some(markup) =
-                        render::render_gh_fragment(&data.gh_trending, period, &lang, attr_version)
-                    else {
+                    let Some(markup) = render::render_gh_fragment(
+                        &data.gh_trending,
+                        period,
+                        &lang,
+                        attr_version,
+                        list_age(data, &gh_key(period, &lang)),
+                    ) else {
                         tracing::warn!(period, lang, "fragment: unknown language");
                         continue;
                     };
@@ -251,8 +263,13 @@ fn render_provider(
             let subs = std::iter::once(config::FILTER_ALL)
                 .chain(config::REDDIT_SUBREDDITS.iter().copied());
             for sub in subs {
-                let html = render::render_reddit_fragment(&data.reddit_feed, sub, attr_version)
-                    .into_string();
+                let html = render::render_reddit_fragment(
+                    &data.reddit_feed,
+                    sub,
+                    attr_version,
+                    list_age(data, &reddit_key(sub)),
+                )
+                .into_string();
                 insert_fragment(fragments, reddit_key(sub), html, version);
             }
         }
@@ -328,16 +345,19 @@ fn encode_parts(html: String) -> Option<(Bytes, Bytes, Bytes)> {
     Some((Bytes::from(html), Bytes::from(gzip), Bytes::from(zstd)))
 }
 
+// List keys are lowercase, so a key built from config (`ClaudeAI`, `C++`),
+// a URL, or a provider's response names the same list.
+
 pub fn hn_key(page: &str) -> String {
-    format!("hn:{page}")
+    format!("hn:{page}").to_lowercase()
 }
 
 pub fn gh_key(period: &str, lang: &str) -> String {
-    format!("gh:{period}:{lang}")
+    format!("gh:{period}:{lang}").to_lowercase()
 }
 
 pub fn reddit_key(sub: &str) -> String {
-    format!("reddit:{sub}")
+    format!("reddit:{sub}").to_lowercase()
 }
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;

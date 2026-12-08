@@ -19,8 +19,12 @@ bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
 fastrand = "2"
 flate2 = "1"
+# Query decoding; already in the dependency tree through axum.
+form_urlencoded = "1"
 futures = "0.3"
 maud = { version = "0.27", features = ["axum"] }
+# Cookie decoding; already in the dependency tree through axum.
+percent-encoding = "2"
 # native-tls-vendored: Reddit fingerprints rustls and blocks it; vendored OpenSSL
 # statically links OpenSSL into the binary so distroless images need no system libssl.
 reqwest = {

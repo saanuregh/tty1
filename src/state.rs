@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cache::DataSnapshot;
 use crate::config;
+use crate::list_age;
 use crate::providers::github::TrendingRepo;
 use crate::providers::hackernews::{HnStory, PersistedHnStory};
 use crate::providers::reddit::{PersistedRedditPost, RedditPost};
@@ -40,6 +41,9 @@ struct FeedFile {
     reddit_fetched: Option<i64>,
     #[serde(default)]
     gh_full_fetched: Option<i64>,
+    /// Per-list times by fragment key; a missing key falls back to its provider's time.
+    #[serde(default)]
+    list_fetched: HashMap<String, i64>,
     hn_pages: HashMap<String, Vec<PersistedHnStory>>,
     gh_trending: Vec<GitHubPage>,
     reddit_feed: HashMap<String, Vec<PersistedRedditPost>>,
@@ -82,7 +86,7 @@ impl StateStore {
     }
 
     #[cfg(test)]
-    fn new(dir: PathBuf) -> Self {
+    pub(crate) fn new(dir: PathBuf) -> Self {
         Self { dir, writer: None }
     }
 
@@ -162,7 +166,8 @@ impl StateStore {
                 .unwrap_or(fallback)
         };
 
-        Some(DataSnapshot {
+        let backfill = file.list_fetched.is_empty();
+        let mut data = DataSnapshot {
             hn_pages: file
                 .hn_pages
                 .into_iter()
@@ -187,7 +192,16 @@ impl StateStore {
             reddit_fetched: provider_time(file.reddit_fetched, last_fetched),
             gh_full_fetched: provider_time(file.gh_full_fetched, DateTime::UNIX_EPOCH),
             last_fetched,
-        })
+            list_fetched: file
+                .list_fetched
+                .into_iter()
+                .filter_map(|(key, seconds)| Some((key, DateTime::from_timestamp(seconds, 0)?)))
+                .collect(),
+        };
+        if backfill {
+            list_age::backfill(&mut data);
+        }
+        Some(data)
     }
 
     pub fn save_feed(&self, data: &DataSnapshot) {
@@ -203,6 +217,11 @@ impl StateStore {
             gh_fetched: Some(data.gh_fetched.timestamp()),
             reddit_fetched: Some(data.reddit_fetched.timestamp()),
             gh_full_fetched: Some(data.gh_full_fetched.timestamp()),
+            list_fetched: data
+                .list_fetched
+                .iter()
+                .map(|(key, time)| (key.clone(), time.timestamp()))
+                .collect(),
             hn_pages: data
                 .hn_pages
                 .iter()
@@ -451,6 +470,10 @@ mod tests {
             reddit_fetched: Utc.timestamp_opt(1_700_000_000, 0).single().unwrap(),
             gh_full_fetched: Utc.timestamp_opt(1_699_900_000, 0).single().unwrap(),
             last_fetched: Utc.timestamp_opt(1_700_000_000, 0).single().unwrap(),
+            list_fetched: HashMap::from([(
+                "reddit:rust".to_string(),
+                Utc.timestamp_opt(1_699_000_000, 0).single().unwrap(),
+            )]),
         }
     }
 
@@ -466,6 +489,7 @@ mod tests {
         assert_eq!(restored.gh_fetched, expected.gh_fetched);
         assert_eq!(restored.reddit_fetched, expected.reddit_fetched);
         assert_eq!(restored.gh_full_fetched, expected.gh_full_fetched);
+        assert_eq!(restored.list_fetched, expected.list_fetched);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -486,6 +510,9 @@ mod tests {
         assert_eq!(restored.gh_fetched.timestamp(), 0);
         assert_eq!(restored.reddit_fetched.timestamp(), 1_700_000_000);
         assert_eq!(restored.gh_full_fetched.timestamp(), 0);
+        // Per-list times come from the provider times; GitHub has none yet.
+        assert_eq!(restored.list_fetched["hn:top"].timestamp(), 1_700_000_000);
+        assert!(!restored.list_fetched.contains_key("gh:daily:all"));
         let _ = fs::remove_dir_all(&dir);
     }
 

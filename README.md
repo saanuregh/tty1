@@ -84,17 +84,17 @@ All optional — the app runs with sensible defaults:
 
 ## API
 
-| Endpoint                          | Description                                                                           |
-| --------------------------------- | ------------------------------------------------------------------------------------- |
-| `GET /`                           | Shell + the selected lists (or a cookie/query view), pre-compressed with ETag support |
-| `GET /f/hn/{page}`                | One Hacker News list fragment                                                         |
-| `GET /f/gh/{period}/{lang}`       | One GitHub Trending list fragment                                                     |
-| `GET /f/reddit/{sub}`             | One subreddit list fragment                                                           |
-| `GET /f/reddit/all?subs=…`        | Private merged list for selected subreddits                                           |
-| `GET /f/gh/{period}/mine?langs=…` | Private merged list for selected languages                                            |
-| `GET /settings`                   | Settings page (theme, panel order, filters)                                           |
-| `GET /api/health`                 | `200` if data is loaded, `503` while still fetching                                   |
-| `GET /api/version`                | `last_fetched`, `etag`, and per-provider `versions`, for the auto-update poll         |
+| Endpoint                          | Description                                                                                                      |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `GET /`                           | Shell + the selected lists (or a cookie/query view), pre-compressed with ETag support                            |
+| `GET /f/hn/{page}`                | One Hacker News list fragment                                                                                    |
+| `GET /f/gh/{period}/{lang}`       | One GitHub Trending list fragment                                                                                |
+| `GET /f/reddit/{sub}`             | One subreddit list fragment                                                                                      |
+| `GET /f/reddit/all?subs=…`        | Private merged list for selected subreddits                                                                      |
+| `GET /f/gh/{period}/mine?langs=…` | Private merged list for selected languages                                                                       |
+| `GET /settings`                   | Settings page (theme, panel order, filters)                                                                      |
+| `GET /api/health`                 | `200` if data is loaded (body `ok`, then a `stale <list> <age>` line per stale list), `503` while still fetching |
+| `GET /api/version`                | `last_fetched`, `etag`, and per-provider `versions`, for the auto-update poll                                    |
 
 ## Architecture
 

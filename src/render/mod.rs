@@ -10,6 +10,7 @@ pub use dashboard::{
 };
 pub use settings::render_settings_page;
 pub use shell::{SW_REGISTER, THEME_BOOTSTRAP, render_loading_page};
+pub use utils::format_time_ago;
 
 // Built by `mise run frontend`; shared with `csp`, which hashes the exact text
 // of every inline <script>.

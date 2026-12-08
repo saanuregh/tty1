@@ -130,6 +130,38 @@ try {
 		'.stories[data-for-page="newest"][data-loaded="true"]',
 	);
 	assert.equal(await count(page, '.stories[data-for-page="newest"] .story'), 1);
+
+	// The fixture is old, so the list on screen badges its panel icon, with
+	// the age on hover and "(stale)" for screen readers; a fresh list clears it.
+	assert.deepEqual(
+		await page.evaluate(`(() => {
+			const panel = document.querySelector(".hn-panel");
+			const icon = panel.querySelector(".source-icon");
+			return {
+				stale: panel.classList.contains("stale"),
+				badge: getComputedStyle(icon, "::after").content,
+				title: icon.title.startsWith("Stale: updated"),
+				label: getComputedStyle(panel.querySelector(".stale-label")).display,
+			};
+		})()`),
+		{ stale: true, badge: '""', title: true, label: "block" },
+	);
+	await page.evaluate(
+		`(document.querySelector('.stories[data-for-page="newest"]').dataset.fetched = String(Math.floor(Date.now() / 1000)), true)`,
+	);
+	await selectOption(page, ".hn-select", "newest");
+	assert.deepEqual(
+		await page.evaluate(`(() => {
+			const panel = document.querySelector(".hn-panel");
+			return {
+				stale: panel.classList.contains("stale"),
+				badge: getComputedStyle(panel.querySelector(".source-icon"), "::after").content,
+				title: panel.querySelector(".source-icon").hasAttribute("title"),
+				label: getComputedStyle(panel.querySelector(".stale-label")).display,
+			};
+		})()`),
+		{ stale: false, badge: "none", title: false, label: "none" },
+	);
 	await page.click('.tab-labels label[for="gh-tab-weekly"]');
 	await waitForSelector(
 		page,
@@ -323,21 +355,9 @@ try {
 		1,
 		`panel headers misaligned: ${mobileLayout.headerTops}`,
 	);
-	// The fixture is old, so every provider is stale and shown; a fresh one
-	// is hidden on mobile.
-	assert.match(
-		mobileLayout.footerText.replace(/\s+/g, " "),
-		/^HN \S+ \(stale\) GH \S+ \(stale\) Reddit \S+ \(stale\) settings$/,
-	);
-	assert.equal(
-		await mobilePage.evaluate(`(() => {
-			const age = document.querySelector('.provider-age[data-provider="hn"]');
-			age.classList.remove("stale");
-			return getComputedStyle(age).display;
-		})()`),
-		"none",
-		"a fresh provider age should be hidden on mobile",
-	);
+	// Panel icons carry the stale badge, so the phone footer shows only the
+	// settings link beside the swipe dots.
+	assert.equal(mobileLayout.footerText, "settings");
 	assert.ok(mobileLayout.footerInside, "footer should be inside the viewport");
 	assert.ok(
 		mobileLayout.listPadding >= 60,

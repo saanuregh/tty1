@@ -2,7 +2,7 @@
 // changes are handled by stale-while-revalidate: the browser serves cached
 // content instantly and refreshes in background, so users get new content
 // on the next load without a version bump.
-const VERSION = "v7";
+const VERSION = "v8";
 const CACHE_NAME = `tty1-${VERSION}`;
 
 // "/" is deliberately absent: install runs on the first visit, which may land

@@ -99,29 +99,54 @@ export function attrValue(value: unknown): string {
 		: text.replace(/["\\]/g, "\\$&");
 }
 
+// A numeric `data-*` attribute; 0 when missing or not a number.
+export function datasetInt(
+	element: HTMLElement | null | undefined,
+	name: string,
+): number {
+	return Number.parseInt(element?.dataset[name] ?? "", 10) || 0;
+}
+
 export function refreshTimes(root: Document | Element = document): void {
 	for (const element of root.querySelectorAll<HTMLElement>(".time-ago")) {
-		const timestamp = Number.parseInt(element.dataset.ts ?? "", 10);
+		const timestamp = datasetInt(element, "ts");
 		if (timestamp) element.textContent = timeAgo(timestamp);
 	}
 	if (root === document) {
 		for (const age of document.querySelectorAll<HTMLElement>(".provider-age"))
 			refreshProviderAge(age);
+		refreshStaleBadges();
 	}
 }
 
-// A footer entry: `data-ts` is the provider's data version (0 = never) and
-// `data-stale-after` the age in seconds past which it is marked stale.
+// A footer entry: `data-ts` is the provider's data version (0 = never).
 export function refreshProviderAge(age: HTMLElement): void {
-	const timestamp = Number.parseInt(age.dataset.ts ?? "", 10) || 0;
-	const staleAfter = Number.parseInt(age.dataset.staleAfter ?? "", 10) || 0;
+	const timestamp = datasetInt(age, "ts");
 	const time = age.querySelector("time");
 	if (time) time.textContent = timestamp ? timeAgo(timestamp) : "never";
-	const ageSecs = Math.floor(Date.now() / 1000) - timestamp;
-	age.classList.toggle(
-		"stale",
-		!timestamp || (staleAfter > 0 && ageSecs > staleAfter),
-	);
+}
+
+// Badges each panel's icon while the list on screen is older than its
+// `data-stale-after`. A panel whose shown list has not loaded keeps its badge.
+export function refreshStaleBadges(): void {
+	const now = Math.floor(Date.now() / 1000);
+	for (const panel of document.querySelectorAll<HTMLElement>(".panel")) {
+		const list = [
+			...panel.querySelectorAll<HTMLElement>("ol[data-fetched]"),
+		].find((candidate) => candidate.getClientRects().length > 0);
+		if (!list) continue;
+		const fetched = datasetInt(list, "fetched");
+		const staleAfter = datasetInt(list, "staleAfter");
+		const stale = !fetched || now - fetched > staleAfter;
+		panel.classList.toggle("stale", stale);
+		const icon = panel.querySelector<HTMLElement>(".source-icon");
+		if (!icon) continue;
+		if (!stale) icon.removeAttribute("title");
+		else
+			icon.title = fetched
+				? `Stale: updated ${timeAgo(fetched)} ago`
+				: "Stale: never updated";
+	}
 }
 
 // The server reads these to render the first paint with the selected filters.

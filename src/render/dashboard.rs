@@ -3,10 +3,11 @@ use maud::{Markup, PreEscaped, html};
 
 use super::shell::page_shell;
 use super::utils::{SEP, fmt_num, format_time_ago};
-use crate::cache::{DataSnapshot, Provider};
+use crate::cache::{DataSnapshot, Provider, gh_key, hn_key, reddit_key};
 use crate::config;
+use crate::list_age::{ListAge, list_age};
 use crate::providers::github::{GhTrending, TrendingRepo};
-use crate::providers::hackernews::{HnPages, HnStory};
+use crate::providers::hackernews::HnStory;
 use crate::providers::reddit::{RedditFeed, RedditPost};
 
 /// The first-paint selection. Values match the select/radio values in the
@@ -106,13 +107,15 @@ pub fn lang_display(value: &str) -> Option<&'static str> {
 pub fn render_page(data: &DataSnapshot, view: &View) -> String {
     let view = view.clone().normalized();
     let list_version = |provider: Provider| provider.version(data).max(0) as u64;
-    let (hn_pages, gh_trending, reddit_feed) =
-        (&data.hn_pages, &data.gh_trending, &data.reddit_feed);
+    // The badge describes the list on screen; the client re-checks it on every
+    // list switch, fragment swap, and time refresh.
+    let now = Utc::now().timestamp();
+    let stale = |key: String| list_age(data, &key).is_stale(now);
 
     page_shell(super::DASHBOARD_CSS, html! {
         main #main-content .dashboard {
             h1.visually-hidden { "tty1 tech news dashboard" }
-            section.panel.hn-panel aria-label="Hacker News" {
+            section.panel.hn-panel .stale[stale(hn_key(&view.hn))] aria-label="Hacker News" {
                 (panel_header(
                     include_str!("../static/icons/hn.svg"),
                     "",
@@ -127,9 +130,10 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                         }
                     },
                 ))
-                (render_hn_pages(hn_pages, &view, list_version(Provider::Hn)))
+                (render_hn_pages(data, &view, list_version(Provider::Hn)))
             }
-            section.panel.gh-panel aria-label="GitHub Trending" {
+            section.panel.gh-panel
+                .stale[stale(gh_key(&view.period, &view.lang))] aria-label="GitHub Trending" {
                 (panel_header(
                     include_str!("../static/icons/github.svg"),
                     "gh-icon",
@@ -160,12 +164,12 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                         .tab-content .active[period == view.period]
                             id=(format!("gh-{period}"))
                         {
-                            (render_gh_trending(gh_trending, period, &view, list_version(Provider::Gh)))
+                            (render_gh_trending(data, period, &view, list_version(Provider::Gh)))
                         }
                     }
                 }
             }
-            section.panel.reddit-panel aria-label="Reddit" {
+            section.panel.reddit-panel .stale[stale(reddit_key(&view.sub))] aria-label="Reddit" {
                 (panel_header(
                     include_str!("../static/icons/reddit.svg"),
                     "reddit-icon",
@@ -181,7 +185,7 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                         }
                     },
                 ))
-                (render_reddit_feed(reddit_feed, &view, list_version(Provider::Reddit)))
+                (render_reddit_feed(data, &view, list_version(Provider::Reddit)))
             }
         }
         nav.swipe-dots aria-label="Panel navigation" {
@@ -202,34 +206,38 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
     }).into_string()
 }
 
-/// One provider's age in the footer. The client re-reads `data-ts` and
-/// `data-stale-after` on its time refresh to update the text and `stale` class.
+/// One provider's age in the footer: when it last updated any list. `data-ts`
+/// doubles as the client's data version for that provider.
 fn provider_age(provider: Provider, fetched: DateTime<Utc>) -> Markup {
-    let (label, name) = match provider {
-        Provider::Hn => ("HN", "Hacker News"),
-        Provider::Gh => ("GH", "GitHub"),
-        Provider::Reddit => ("Reddit", "Reddit"),
+    let (label, title) = match provider {
+        Provider::Hn => (
+            "HN",
+            format!(
+                "Hacker News refreshes every {}",
+                format_duration(config::HN_SCRAPE_INTERVAL_SECS)
+            ),
+        ),
+        Provider::Gh => (
+            "GH",
+            format!(
+                "GitHub daily lists refresh every {}, weekly and monthly every {}",
+                format_duration(config::GITHUB_SCRAPE_INTERVAL_SECS),
+                format_duration(config::GITHUB_SLOW_PERIODS_INTERVAL_SECS)
+            ),
+        ),
+        Provider::Reddit => (
+            "Reddit",
+            format!(
+                "Reddit refreshes about every {}",
+                format_duration(config::REDDIT_SCRAPE_INTERVAL_SECS)
+            ),
+        ),
     };
-    let interval = provider.interval_secs();
-    let stale_after = interval * config::STALE_AFTER_INTERVALS;
     let ts = fetched.timestamp().max(0) as u64;
-    let age = (Utc::now().timestamp().max(0) as u64).saturating_sub(ts);
-    let stale = ts == 0 || age > stale_after;
-    let title = format!(
-        "{name} refreshes every {}; red when older than {}",
-        format_duration(interval),
-        format_duration(stale_after)
-    );
     html! {
-        span.provider-age .stale[stale]
-            data-provider=(provider.slug())
-            data-stale-after=(stale_after)
-            data-ts=(ts)
-            title=(title)
-        {
+        span.provider-age data-provider=(provider.slug()) data-ts=(ts) title=(title) {
             (label) " "
             time { @if ts == 0 { "never" } @else { (format_time_ago(ts)) } }
-            span.visually-hidden.stale-label { " (stale)" }
         }
     }
 }
@@ -261,6 +269,7 @@ fn panel_header(
         header.panel-header {
             span class=(icon_class) aria-hidden="true" { (PreEscaped(icon)) }
             a class=(link_class) href=(href) target="_blank" rel="noopener" { (name) }
+            span.visually-hidden.stale-label { " (stale)" }
             (controls)
         }
     }
@@ -373,9 +382,15 @@ fn render_reddit_post(post: &RedditPost) -> Markup {
 
 // Fragment renderers. Each returns a complete <ol> that the client can swap in.
 
-pub fn render_hn_fragment(name: &str, stories: Option<&Vec<HnStory>>, version: u64) -> Markup {
+pub fn render_hn_fragment(
+    name: &str,
+    stories: Option<&Vec<HnStory>>,
+    version: u64,
+    age: ListAge,
+) -> Markup {
     html! {
-        ol.stories data-for-page=(name) data-loaded="true" data-version=(version) {
+        ol.stories data-for-page=(name) data-loaded="true" data-version=(version)
+            data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
             li.empty-state { "no stories" }
             @for story in stories.into_iter().flatten() {
                 li.story { (render_hn_story(story)) }
@@ -389,11 +404,13 @@ pub fn render_gh_fragment(
     period: &str,
     lang: &str,
     version: u64,
+    age: ListAge,
 ) -> Option<Markup> {
     let display = lang_display(lang)?;
     let lookup = (period.to_string(), display.to_string());
     Some(html! {
-        ol.repos data-for-lang=(lang) data-loaded="true" data-version=(version) {
+        ol.repos data-for-lang=(lang) data-loaded="true" data-version=(version)
+            data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
             li.empty-state { "no repos" }
             @for repo in trending.get(&lookup).into_iter().flatten() {
                 li.repo { (render_gh_repo(repo)) }
@@ -402,10 +419,11 @@ pub fn render_gh_fragment(
     })
 }
 
-pub fn render_reddit_fragment(feed: &RedditFeed, sub: &str, version: u64) -> Markup {
+pub fn render_reddit_fragment(feed: &RedditFeed, sub: &str, version: u64, age: ListAge) -> Markup {
     let lookup = sub.to_lowercase();
     html! {
-        ol.reddit-posts data-for-sub=(sub) data-loaded="true" data-version=(version) {
+        ol.reddit-posts data-for-sub=(sub) data-loaded="true" data-version=(version)
+            data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
             li.empty-state { "no posts" }
             @for post in feed.get(lookup.as_str()).into_iter().flatten() {
                 li.reddit-post { (render_reddit_post(post)) }
@@ -414,9 +432,10 @@ pub fn render_reddit_fragment(feed: &RedditFeed, sub: &str, version: u64) -> Mar
     }
 }
 
-pub fn render_gh_custom_fragment(repos: &[TrendingRepo], version: u64) -> Markup {
+pub fn render_gh_custom_fragment(repos: &[TrendingRepo], version: u64, age: ListAge) -> Markup {
     html! {
-        ol.repos data-for-lang="mine" data-loaded="true" data-custom="true" data-version=(version) {
+        ol.repos data-for-lang="mine" data-loaded="true" data-custom="true" data-version=(version)
+            data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
             li.empty-state { "no repos" }
             @for repo in repos {
                 li.repo { (render_gh_repo(repo)) }
@@ -425,9 +444,10 @@ pub fn render_gh_custom_fragment(repos: &[TrendingRepo], version: u64) -> Markup
     }
 }
 
-pub fn render_reddit_custom_fragment(posts: &[RedditPost], version: u64) -> Markup {
+pub fn render_reddit_custom_fragment(posts: &[RedditPost], version: u64, age: ListAge) -> Markup {
     html! {
-        ol.reddit-posts data-for-sub="all" data-loaded="true" data-custom="true" data-version=(version) {
+        ol.reddit-posts data-for-sub="all" data-loaded="true" data-custom="true" data-version=(version)
+            data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
             li.empty-state { "no posts" }
             @for post in posts {
                 li.reddit-post { (render_reddit_post(post)) }
@@ -467,11 +487,11 @@ fn sub_order(view: &View) -> Vec<&'static str> {
     subs
 }
 
-fn render_hn_pages(hn_pages: &HnPages, view: &View, version: u64) -> Markup {
+fn render_hn_pages(data: &DataSnapshot, view: &View, version: u64) -> Markup {
     html! {
         @for name in hn_order(view) {
             @if name == view.hn {
-                (render_hn_fragment(name, hn_pages.get(name), version))
+                (render_hn_fragment(name, data.hn_pages.get(name), version, list_age(data, &hn_key(name))))
             } @else {
                 ol.stories data-for-page=(name) {}
             }
@@ -479,11 +499,11 @@ fn render_hn_pages(hn_pages: &HnPages, view: &View, version: u64) -> Markup {
     }
 }
 
-fn render_gh_trending(trending: &GhTrending, period: &str, view: &View, version: u64) -> Markup {
+fn render_gh_trending(data: &DataSnapshot, period: &str, view: &View, version: u64) -> Markup {
     html! {
         @for (_, lang) in lang_order(view) {
             @if period == view.period && lang == view.lang {
-                (render_gh_fragment(trending, period, &lang, version)
+                (render_gh_fragment(&data.gh_trending, period, &lang, version, list_age(data, &gh_key(period, &lang)))
                     .unwrap_or_else(|| render_gh_placeholder(&lang)))
             } @else {
                 (render_gh_placeholder(&lang))
@@ -496,11 +516,11 @@ fn render_gh_placeholder(lang: &str) -> Markup {
     html! { ol.repos data-for-lang=(lang) {} }
 }
 
-fn render_reddit_feed(feed: &RedditFeed, view: &View, version: u64) -> Markup {
+fn render_reddit_feed(data: &DataSnapshot, view: &View, version: u64) -> Markup {
     html! {
         @for sub in sub_order(view) {
             @if sub == view.sub {
-                (render_reddit_fragment(feed, sub, version))
+                (render_reddit_fragment(&data.reddit_feed, sub, version, list_age(data, &reddit_key(sub))))
             } @else {
                 ol.reddit-posts data-for-sub=(sub) {}
             }
@@ -528,6 +548,48 @@ mod tests {
         }
     }
 
+    const AGE: ListAge = ListAge {
+        fetched: 1_700_000_000,
+        stale_after: 1_800,
+    };
+
+    #[test]
+    fn fragment_carries_list_age() {
+        let markup = render_hn_fragment("top", None, 1, AGE).into_string();
+        assert!(markup.contains(r#"data-fetched="1700000000""#));
+        assert!(markup.contains(r#"data-stale-after="1800""#));
+    }
+
+    #[test]
+    fn panel_marked_stale_from_selected_list() {
+        let now = Utc::now();
+        let mut data = DataSnapshot::empty();
+        data.hn_fetched = now;
+        data.gh_fetched = now;
+        data.reddit_fetched = now;
+        crate::list_age::backfill(&mut data);
+        // The selected weekly list is two days old; the daily one is fresh.
+        data.list_fetched
+            .insert(gh_key("weekly", "all"), now - chrono::TimeDelta::days(2));
+        let view = View {
+            period: "weekly".into(),
+            ..View::default()
+        };
+
+        let page = render_page(&data, &view);
+
+        assert!(
+            page.contains(r#"class="panel gh-panel stale""#),
+            "weekly is stale"
+        );
+        assert!(page.contains(r#"class="panel hn-panel""#), "hn is fresh");
+        let daily = render_page(&data, &View::default());
+        assert!(
+            daily.contains(r#"class="panel gh-panel""#),
+            "daily is fresh"
+        );
+    }
+
     #[test]
     fn language_colors_must_be_hex() {
         for valid in ["#fff", "#dea584", "#00ADD8"] {
@@ -545,7 +607,7 @@ mod tests {
             vec![post("ClaudeAI", "hello from claude")],
         )]);
 
-        let markup = render_reddit_fragment(&feed, "ClaudeAI", 1).into_string();
+        let markup = render_reddit_fragment(&feed, "ClaudeAI", 1, AGE).into_string();
 
         assert!(markup.contains("hello from claude"));
         assert!(markup.contains(r#"data-for-sub="ClaudeAI""#));
@@ -556,7 +618,7 @@ mod tests {
         let mut story = crate::providers::hackernews::test_story("unsafe");
         story.url = Some("javascript:alert(1)".into());
 
-        let markup = render_hn_fragment("top", Some(&vec![story]), 1).into_string();
+        let markup = render_hn_fragment("top", Some(&vec![story]), 1, AGE).into_string();
 
         assert!(markup.contains("https://news.ycombinator.com/item?id=1"));
         assert!(!markup.contains("javascript:"));
@@ -571,6 +633,7 @@ mod tests {
             &RedditFeed::from([("rust".to_string(), vec![item])]),
             "rust",
             1,
+            AGE,
         )
         .into_string();
 

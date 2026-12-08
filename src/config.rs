@@ -58,8 +58,11 @@ pub const FILTER_ALL: &str = "all";
 
 // -- Server --
 pub const HTML_REFRESH_SECS: u64 = 60;
-/// The footer marks a provider stale once its data is this many intervals old.
+/// A list is marked stale once it is this many of its refresh intervals old.
 pub const STALE_AFTER_INTERVALS: u64 = 3;
+/// Reddit allows one more interval: each cycle skips a random share of
+/// subreddits, so a healthy one is sometimes skipped several cycles in a row.
+pub const REDDIT_STALE_AFTER_INTERVALS: u64 = 4;
 pub const LOADING_PAGE_TTL_SECS: u64 = 3;
 pub const HANDLER_TIMEOUT_SECS: u64 = 10;
 pub const REQUEST_TIMEOUT_SECS: u64 = 10;

@@ -1,4 +1,4 @@
-import { $, $$, attrValue } from "./common.ts";
+import { $, $$, attrValue, refreshStaleBadges } from "./common.ts";
 import { ensureList } from "./fragments.ts";
 
 export function panelVisible(list: Element): boolean {
@@ -53,6 +53,11 @@ export function prefetchWhenIdle(): void {
 }
 
 export function applyFilters(): void {
+	showFilters();
+	refreshStaleBadges();
+}
+
+function showFilters(): void {
 	const pageSelect = $<HTMLSelectElement>(".hn-select");
 	if (!pageSelect) return;
 	const page = pageSelect.value;

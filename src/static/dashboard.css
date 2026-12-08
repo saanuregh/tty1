@@ -113,6 +113,28 @@
 	height: 14px;
 	fill: currentColor;
 }
+/* Stale badge: a dot on the icon's corner, so it takes no header space.
+   Screen readers hear "(stale)" after the title only while it shows. */
+.panel:not(.stale) .stale-label {
+	display: none;
+}
+
+.panel.stale .source-icon {
+	position: relative;
+}
+
+.panel.stale .source-icon::after {
+	content: "";
+	position: absolute;
+	top: -3px;
+	right: -4px;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--offline);
+	box-shadow: 0 0 0 2px var(--bg-panel);
+}
+
 .gh-panel .panel-header .source-icon {
 	color: var(--accent-gh);
 }
@@ -631,26 +653,6 @@ a.source-name:hover {
 	cursor: default;
 }
 
-.provider-age.stale {
-	color: var(--offline);
-}
-
-/* Screen readers hear "(stale)" only while the colour says so. */
-.provider-age:not(.stale) .stale-label {
-	display: none;
-}
-
-.provider-age.stale::before {
-	content: "";
-	display: inline-block;
-	width: 6px;
-	height: 6px;
-	margin-right: 4px;
-	border-radius: 50%;
-	background: currentColor;
-	vertical-align: 1px;
-}
-
 .settings-link {
 	color: var(--text-meta);
 	text-decoration: none;
@@ -800,10 +802,10 @@ a.source-name:hover {
 		display: flex;
 		padding: 6px 12px;
 	}
-	/* Only a stale provider earns footer space next to the swipe dots. */
+	/* The panel icons carry the stale badge, so ages leave room for the dots. */
 	.last-updated-label,
 	.last-updated .sep,
-	.provider-age:not(.stale) {
+	.provider-age {
 		display: none;
 	}
 	/* Room for the last item to scroll clear of the fixed dots and footer. */

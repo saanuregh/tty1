@@ -2,6 +2,8 @@ mod cache;
 mod client;
 mod config;
 mod csp;
+mod list_age;
+mod merge;
 mod providers;
 mod render;
 mod routes;

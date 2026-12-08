@@ -1,4 +1,11 @@
-import { $, load, refreshProviderAge, refreshTimes } from "./common.ts";
+import {
+	$,
+	datasetInt,
+	load,
+	refreshProviderAge,
+	refreshStaleBadges,
+	refreshTimes,
+} from "./common.ts";
 
 // Each provider versions its own lists, so an HN refresh never refetches
 // GitHub or Reddit lists. The footer's `.provider-age[data-ts]` holds them.
@@ -17,7 +24,7 @@ export function providerOf(list: HTMLElement): Provider | null {
 }
 
 export function dataVersion(provider: Provider): number {
-	return Number.parseInt(providerAge(provider)?.dataset.ts ?? "", 10) || 0;
+	return datasetInt(providerAge(provider), "ts");
 }
 
 export function tellSwVersions(): void {
@@ -183,6 +190,8 @@ export function ensureList(
 			list.replaceWith(fresh);
 			if (scrollTop) fresh.scrollTop = scrollTop;
 			refreshTimes(fresh);
+			// Background prefetches stay hidden and cannot change a badge.
+			if (fresh.style.display !== "none") refreshStaleBadges();
 			return true;
 		} finally {
 			delete list.dataset.loading;
