@@ -1,43 +1,16 @@
 use std::collections::HashMap;
-use std::sync::LazyLock;
 
-use crate::client::Client;
-use scraper::{Html, Selector};
+use astral_html::{Document, Element};
 use serde::{Deserialize, Serialize};
 
-use super::{FetchError, jittered_delay, text};
+use super::{FetchError, jittered_delay};
+use crate::client::Client;
 use crate::config;
-
-struct Selectors {
-    article: Selector,
-    h2_a: Selector,
-    desc: Selector,
-    lang: Selector,
-    lang_color: Selector,
-    link: Selector,
-    period: Selector,
-}
-
-static SELECTORS: LazyLock<Option<Selectors>> = LazyLock::new(|| {
-    let selectors = Some(Selectors {
-        article: Selector::parse("article.Box-row").ok()?,
-        h2_a: Selector::parse("h2 a").ok()?,
-        desc: Selector::parse("p.col-9").ok()?,
-        lang: Selector::parse("span[itemprop='programmingLanguage']").ok()?,
-        lang_color: Selector::parse("span.repo-language-color").ok()?,
-        link: Selector::parse(".f6.color-fg-muted a").ok()?,
-        period: Selector::parse(".d-inline-block.float-sm-right").ok()?,
-    });
-    if selectors.is_none() {
-        tracing::error!("github: CSS selectors failed to parse — trending scraper is broken");
-    }
-    selectors
-});
 
 /// Key: (period, language) e.g. ("daily", "all"), ("weekly", "Rust")
 pub type GhTrending = HashMap<(String, String), Vec<TrendingRepo>>;
 
-/// What a fetch cycle returns before it is merged with the previous snapshot.
+/// A fetch cycle's result before the merge.
 pub type GhFetch = HashMap<(String, String), Result<Vec<TrendingRepo>, FetchError>>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,7 +26,7 @@ pub struct TrendingRepo {
     pub period_stars: String,
 }
 
-/// GitHub has no public trending API — HTML scraping is the only option.
+/// GitHub has no trending API, so this scrapes HTML.
 pub async fn fetch_trending(
     client: &Client,
     since: &str,
@@ -74,12 +47,11 @@ pub async fn fetch_trending(
         .text()
         .await?;
 
-    // spawn_blocking: scraper HTML parsing is CPU-bound.
+    // HTML parsing is CPU-bound.
     let repos = tokio::task::spawn_blocking(move || parse_trending_html(&html_text)).await??;
     Ok(repos)
 }
 
-/// Fetches every language for each of `periods`.
 pub async fn fetch_all_trending(client: &Client, periods: &[&str]) -> GhFetch {
     tracing::info!(
         languages = config::GITHUB_LANGUAGES.len(),
@@ -93,9 +65,8 @@ pub async fn fetch_all_trending(client: &Client, periods: &[&str]) -> GhFetch {
             .map(|&(name, slug)| (name, Some(slug))),
     );
 
-    // Jitter-paced fetches: a randomized gap between requests to avoid tripping
-    // GitHub's secondary limits on bursty unauthenticated scraping, and to avoid
-    // a fixed (bot-detectable) cadence. No delay before the first request.
+    // Random gaps avoid GitHub's secondary limits on bursty scraping and a
+    // bot-detectable cadence. No delay before the first request.
     let mut trending = GhFetch::new();
     let mut first = true;
     for (name, slug) in languages {
@@ -125,67 +96,98 @@ fn parse_num(s: &str) -> u64 {
     })
 }
 
-fn parse_trending_html(html: &str) -> Result<Vec<TrendingRepo>, FetchError> {
-    let Some(sel) = SELECTORS.as_ref() else {
-        tracing::error!("CSS selectors failed to parse");
-        return Err(FetchError::EmptyPage);
-    };
+fn has_class(element: Element, class: &str) -> bool {
+    element
+        .attribute("class")
+        .is_some_and(|value| value.value().split_ascii_whitespace().any(|c| c == class))
+}
 
-    let document = Html::parse_document(html);
+fn has_classes(element: Element, classes: &[&str]) -> bool {
+    classes.iter().all(|class| has_class(element, class))
+}
+
+/// First descendant of `scope` that matches, in source order.
+fn find<'d, 's>(
+    scope: Element<'d, 's>,
+    matches: impl Fn(Element) -> bool,
+) -> Option<Element<'d, 's>> {
+    scope.descendants().find(|&element| matches(element))
+}
+
+fn text(element: Element) -> String {
+    element.text().trim().to_string()
+}
+
+fn parse_trending_html(html: &str) -> Result<Vec<TrendingRepo>, FetchError> {
+    let document = Document::parse(html).map_err(|e| {
+        tracing::error!(error = %e, "github: trending page could not be parsed");
+        FetchError::EmptyPage
+    })?;
+    let articles: Vec<Element> = document
+        .elements()
+        .filter(|&e| e.is("article") && has_class(e, "Box-row"))
+        .collect();
     let mut repos = Vec::with_capacity(config::GITHUB_REPOS_PER_PAGE);
 
-    // Detect stale selectors: a valid trending page always has article rows.
-    // If the page loaded but nothing matched, the HTML structure likely changed.
-    if document.select(&sel.article).next().is_none() && html.len() > 1000 {
+    // A valid trending page always has article rows; none means the HTML
+    // structure likely changed.
+    if articles.is_empty() && html.len() > 1000 {
         tracing::error!(
             html_len = html.len(),
-            "github: 0 articles matched on non-empty page — CSS selectors may be stale"
+            "github: 0 articles matched on non-empty page — GitHub markup may have changed"
         );
         return Err(FetchError::EmptyPage);
     }
 
     let mut article_count = 0;
-    for article in document
-        .select(&sel.article)
-        .take(config::GITHUB_REPOS_PER_PAGE)
-    {
+    for &article in articles.iter().take(config::GITHUB_REPOS_PER_PAGE) {
         article_count += 1;
-        let Some(repo_link) = article.select(&sel.h2_a).next() else {
+        let Some(repo_link) = find(article, |e| e.is("h2")).and_then(|h2| find(h2, |e| e.is("a")))
+        else {
             continue;
         };
-        let href = repo_link.value().attr("href").unwrap_or_default();
+        let href = repo_link
+            .attribute("href")
+            .map(|a| a.value())
+            .unwrap_or_default();
         let Some((author, name)) = href.trim_matches('/').split_once('/') else {
             continue;
         };
         let url = format!("https://github.com{href}");
 
-        let description = article
-            .select(&sel.desc)
-            .next()
+        let description = find(article, |e| e.is("p") && has_class(e, "col-9"))
             .map(text)
             .unwrap_or_default();
-        let language = article.select(&sel.lang).next().map(text);
+        let language = find(article, |e| {
+            e.is("span")
+                && e.attribute("itemprop")
+                    .is_some_and(|a| a.value() == "programmingLanguage")
+        })
+        .map(text);
 
-        let language_color = article
-            .select(&sel.lang_color)
-            .next()
-            .and_then(|el| el.value().attr("style"))
-            .and_then(|s| s.strip_prefix("background-color: "))
-            .map(String::from);
+        let language_color = find(article, |e| {
+            e.is("span") && has_class(e, "repo-language-color")
+        })
+        .and_then(|e| e.attribute("style"))
+        .and_then(|a| a.value().strip_prefix("background-color: "))
+        .map(String::from);
 
-        let mut links = article.select(&sel.link);
+        // Stars, then forks.
+        let mut links = find(article, |e| has_classes(e, &["f6", "color-fg-muted"]))
+            .into_iter()
+            .flat_map(|meta| meta.descendants().filter(|e| e.is("a")));
         let stars = links.next().map(text).map_or(0, |s| parse_num(&s));
         let forks = links.next().map(text).map_or(0, |s| parse_num(&s));
-        let period_stars = article
-            .select(&sel.period)
-            .next()
-            .map(text)
-            .unwrap_or_default();
+        let period_stars = find(article, |e| {
+            has_classes(e, &["d-inline-block", "float-sm-right"])
+        })
+        .map(text)
+        .unwrap_or_default();
 
         if stars == 0 && forks == 0 {
             tracing::warn!(
                 repo = %format!("{author}/{name}"),
-                "parsed with 0 stars and 0 forks — sub-selectors may be stale"
+                "parsed with 0 stars and 0 forks — GitHub markup may have changed"
             );
         }
 
@@ -205,7 +207,7 @@ fn parse_trending_html(html: &str) -> Result<Vec<TrendingRepo>, FetchError> {
     if article_count > 0 && repos.is_empty() {
         tracing::error!(
             articles = article_count,
-            "github: article rows matched but no repos parsed — CSS selectors may be stale"
+            "github: article rows matched but no repos parsed — GitHub markup may have changed"
         );
         return Err(FetchError::EmptyPage);
     }

@@ -168,7 +168,6 @@ try {
 		'.tab-content.active ol.repos[data-for-lang="all"][data-loaded="true"]',
 	);
 
-	// Settings interactions.
 	await goto(page, `${base}/settings`);
 	await waitForSelector(page, ".settings-grid");
 	await page.click('.theme-btn[data-theme="light"]');
@@ -250,7 +249,6 @@ try {
 		null,
 	);
 
-	// Custom Reddit and GitHub lists.
 	await page.evaluate(`(() => {
 		const profile = JSON.parse(localStorage.getItem("tty1") || "{}");
 		profile.subs = ["dotnet", "docker"];
@@ -301,7 +299,6 @@ try {
 		"custom GitHub list should be non-empty",
 	);
 
-	// Mobile panel navigation.
 	await page.resize(390, 844);
 	await goto(page, `${base}/?smoke=mobile`);
 	await waitForSelector(page, ".dashboard");
@@ -315,8 +312,7 @@ try {
 	);
 	assert.equal(await attr(page, ".dot-gh", "aria-current"), "true");
 	// The next views clear the shared profile, which would abort a service
-	// worker registration still running in this view. Let it finish, then
-	// close the view, as its Playwright context used to be isolated.
+	// worker registration still running here. Let it finish, then close.
 	await page.evaluate("navigator.serviceWorker.ready.then(() => true)");
 	closeView(page);
 
@@ -365,9 +361,8 @@ try {
 	);
 	closeView(mobilePage);
 
-	// Going offline shows a small icon, on desktop in the margin above the
-	// panels and on mobile beside the swipe dots, without moving or covering
-	// anything.
+	// Offline shows a small icon (desktop: above the panels; mobile: beside
+	// the swipe dots) that moves and covers nothing.
 	for (const [label, options] of [
 		["desktop", { width: 1280, height: 900 }],
 		["mobile", { width: 390, height: 844, mobile: true, touch: true }],

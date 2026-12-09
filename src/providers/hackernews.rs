@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::client::Client;
-use futures::stream::{self, StreamExt};
+use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -11,7 +11,7 @@ use crate::config;
 /// Per-page story data: key is page display name ("top", "newest", "show").
 pub type HnPages = HashMap<String, Vec<HnStory>>;
 
-/// What a fetch cycle returns before it is merged with the previous snapshot.
+/// A fetch cycle's result before the merge.
 pub type HnFetch = HashMap<String, Result<Vec<HnStory>, FetchError>>;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -40,10 +40,9 @@ pub struct HnStory {
     pub domain: Option<String>,
 }
 
-/// Persisted form of one story. Separate from `HnStory`, whose API deserializer
-/// skips the derived `hn_url` and `domain` and whose `id` is private. Building it
-/// field by field turns a newly added field into a compile error instead of a
-/// silent loss on restore.
+/// Persisted mirror of `HnStory`, whose deserializer skips the derived
+/// `hn_url` and `domain` and whose `id` is private. Copying field by field
+/// makes a new field a compile error, not a silent loss on restore.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct PersistedHnStory {
     id: u64,
@@ -73,8 +72,8 @@ impl From<&HnStory> for PersistedHnStory {
     }
 }
 
-/// Restores the derived fields verbatim: the derivation in `fetch_item` runs
-/// only on fresh API data, so it must not run again here.
+/// Restores derived fields verbatim; `fetch_item` derives them only from
+/// fresh API data.
 impl From<PersistedHnStory> for HnStory {
     fn from(state: PersistedHnStory) -> Self {
         Self {
@@ -110,8 +109,8 @@ fn deserialize_comment_count<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u
     Ok(Option::<u32>::deserialize(d)?.unwrap_or(0))
 }
 
-/// Fetch all configured HN pages concurrently. Per-page failures are reported,
-/// not swallowed, so the caller can retain the previous data for that page.
+/// Per-page errors are returned so the caller can keep that page's previous
+/// data.
 pub async fn fetch_all_pages(client: &Client, count: usize) -> HnFetch {
     tracing::info!(
         pages = config::HN_PAGES.len(),
@@ -126,13 +125,14 @@ pub async fn fetch_all_pages(client: &Client, count: usize) -> HnFetch {
         })
         .collect();
 
-    futures::future::join_all(futs).await.into_iter().collect()
+    futures_util::future::join_all(futs)
+        .await
+        .into_iter()
+        .collect()
 }
 
-/// An empty HN page is a source failure, not a legitimate empty listing. An
-/// empty index response would otherwise overwrite the previous page and blank
-/// the panel. A partial result above zero is kept: some stories are better than
-/// none.
+/// An empty HN page is a source failure, not an empty listing, so it must not
+/// blank the panel. A partial result is kept.
 fn finalize_page(stories: Vec<HnStory>) -> Result<Vec<HnStory>, FetchError> {
     if stories.is_empty() {
         return Err(FetchError::EmptyPage);
@@ -182,7 +182,7 @@ async fn fetch_item(client: &Client, url: &str) -> Result<HnStory, FetchError> {
     Ok(story)
 }
 
-/// Extract the domain from a URL, stripping any "www." prefix.
+/// Strips any "www." prefix.
 fn extract_domain(url: &str) -> Option<&str> {
     let after_scheme = url.split_once("://")?.1;
     let host = after_scheme

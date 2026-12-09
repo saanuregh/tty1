@@ -137,7 +137,7 @@ pub fn render_settings_page() -> String {
                                 (PreEscaped(include_str!("../static/icons/github.svg")))
                                 "saanuregh/tty1"
                             }
-                            " · MIT · 2025"
+                            " · v" (env!("CARGO_PKG_VERSION")) " · MIT · 2025"
                         }
                     }
                 }

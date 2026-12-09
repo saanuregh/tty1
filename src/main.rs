@@ -10,17 +10,58 @@ mod routes;
 mod state;
 mod worker;
 
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::process::ExitCode;
 use std::time::Duration;
 
 use tracing::info;
-use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::prelude::*;
+
+fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return healthcheck();
+    }
+    serve();
+    ExitCode::SUCCESS
+}
+
+/// Docker HEALTHCHECK for the distroless image, which has no shell or wget.
+fn healthcheck() -> ExitCode {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, config::port()));
+    let timeout = Duration::from_secs(3);
+    let status_ok = || -> std::io::Result<bool> {
+        let mut stream = TcpStream::connect_timeout(&addr, timeout)?;
+        stream.set_read_timeout(Some(timeout))?;
+        stream.write_all(b"GET /api/health HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+        let mut head = [0; 12];
+        stream.read_exact(&mut head)?;
+        Ok(head.ends_with(b" 200"))
+    };
+    match status_ok() {
+        Ok(true) => ExitCode::SUCCESS,
+        _ => ExitCode::FAILURE,
+    }
+}
+
+/// `target=level` pairs plus an optional bare default level, e.g.
+/// `tty1=debug,info`. Targets without a level, or an unparsable value, log at info.
+fn log_filter(value: Option<&str>) -> Targets {
+    let targets: Targets = value.and_then(|v| v.parse().ok()).unwrap_or_default();
+    if targets.default_level().is_some() {
+        targets
+    } else {
+        targets.with_default(LevelFilter::INFO)
+    }
+}
 
 #[tokio::main]
-async fn main() {
-    let filter = tracing_subscriber::EnvFilter::builder()
-        .with_default_directive(LevelFilter::INFO.into())
-        .from_env_lossy();
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+async fn serve() {
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer())
+        .with(log_filter(config::log_filter().as_deref()))
+        .init();
 
     let store = state::StateStore::from_config();
     let shutdown_store = store.clone();
@@ -109,5 +150,33 @@ async fn shutdown_signal() {
     {
         ctrl_c.await.expect("failed to listen for ctrl-c");
         info!("received SIGINT, shutting down");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_filter_reads_targets_and_default() {
+        let filter = log_filter(Some("tty1=debug,warn"));
+        assert!(filter.would_enable("tty1::worker", &tracing::Level::DEBUG));
+        assert!(!filter.would_enable("hyper", &tracing::Level::INFO));
+        assert!(filter.would_enable("hyper", &tracing::Level::WARN));
+    }
+
+    #[test]
+    fn log_filter_defaults_to_info() {
+        for value in [None, Some("tty1=debug"), Some("not a filter ===")] {
+            let filter = log_filter(value);
+            assert!(
+                filter.would_enable("hyper", &tracing::Level::INFO),
+                "{value:?}"
+            );
+            assert!(
+                !filter.would_enable("hyper", &tracing::Level::DEBUG),
+                "{value:?}"
+            );
+        }
     }
 }

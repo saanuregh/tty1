@@ -48,8 +48,7 @@ export async function pollVersion(): Promise<void> {
 }
 
 function refreshData(changed: Provider[]): void {
-	// A focused item may belong to a list that is about to be refetched; drop
-	// the index defensively.
+	// The focused item's list may be refetched.
 	resetFocus();
 	applyFilters();
 	refreshTimes();

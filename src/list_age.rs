@@ -1,11 +1,8 @@
-//! Per-list staleness. Each list (fragment key) has its own fetched time,
-//! because a provider's lists refresh at different rates (GitHub weekly and
-//! monthly), and a list that fails or is skipped keeps its old items while
-//! the rest of the provider moves on.
+//! Per-list staleness. Each list (fragment key) has its own fetched time:
+//! GitHub's weekly and monthly lists refresh on a slower schedule, and a
+//! failed or skipped list keeps old items while its provider moves on.
 
 use std::collections::HashMap;
-
-use chrono::{DateTime, Utc};
 
 use crate::cache::{DataSnapshot, Provider, gh_key, hn_key, reddit_key};
 use crate::config;
@@ -23,9 +20,7 @@ impl ListAge {
     }
 }
 
-/// How old the list behind fragment `key` may get: a few of its refresh
-/// intervals. An unknown key gets 0, so it shows as stale rather than
-/// borrowing another provider's threshold.
+/// A few refresh intervals. An unknown key gets 0, so it shows as stale.
 pub fn stale_after(key: &str) -> u64 {
     let Some(provider) = Provider::of_key(key) else {
         return 0;
@@ -47,19 +42,15 @@ pub fn stale_after(key: &str) -> u64 {
     }
 }
 
-/// Age of the list behind fragment `key`; a list with no time never updated.
+/// Age of fragment `key`'s list; no time means never updated.
 pub fn list_age(data: &DataSnapshot, key: &str) -> ListAge {
     ListAge {
-        fetched: data
-            .list_fetched
-            .get(key)
-            .map_or(0, |time| time.timestamp().max(0)),
+        fetched: data.list_fetched.get(key).map_or(0, |&time| time.max(0)),
         stale_after: stale_after(key),
     }
 }
 
-/// The newest age among `keys`, for custom lists combined per request from
-/// several sources: they are stale only once every source is.
+/// Newest age among `keys`: a custom list is stale only when every source is.
 pub fn newest_age(data: &DataSnapshot, keys: impl IntoIterator<Item = String>) -> ListAge {
     keys.into_iter()
         .map(|key| list_age(data, &key))
@@ -70,8 +61,7 @@ pub fn newest_age(data: &DataSnapshot, keys: impl IntoIterator<Item = String>) -
         })
 }
 
-/// Lists fetched directly, as fragment keys. Reddit `all` and custom lists
-/// are left out: they are built from these.
+/// Directly fetched lists. Reddit `all` and custom lists are built from these.
 pub fn fetched_list_keys() -> Vec<String> {
     let mut keys: Vec<String> = config::HN_PAGES
         .iter()
@@ -103,21 +93,20 @@ pub fn stale_lists(data: &DataSnapshot, now: i64) -> Vec<(String, ListAge)> {
     stale
 }
 
-/// `previous` with every key in `fresh_keys` set to `at`; other keys keep
-/// their time. Reddit `all` takes the newest of its subreddits, as it is
-/// rebuilt from them on every Reddit publish.
+/// Sets each of `fresh_keys` to `at`. Reddit `all` takes its newest
+/// subreddit's time, because every Reddit publish rebuilds it.
 pub fn stamp(
-    previous: &HashMap<String, DateTime<Utc>>,
+    previous: &HashMap<String, i64>,
     fresh_keys: impl IntoIterator<Item = String>,
-    at: DateTime<Utc>,
-) -> HashMap<String, DateTime<Utc>> {
+    at: i64,
+) -> HashMap<String, i64> {
     let mut times = previous.clone();
     times.extend(fresh_keys.into_iter().map(|key| (key, at)));
     stamp_reddit_all(&mut times);
     times
 }
 
-fn stamp_reddit_all(times: &mut HashMap<String, DateTime<Utc>>) {
+fn stamp_reddit_all(times: &mut HashMap<String, i64>) {
     let newest = config::REDDIT_SUBREDDITS
         .iter()
         .filter_map(|sub| times.get(&reddit_key(sub)).copied())
@@ -127,15 +116,15 @@ fn stamp_reddit_all(times: &mut HashMap<String, DateTime<Utc>>) {
     }
 }
 
-/// A state file written before per-list times gives each list its
-/// provider's time, so a restart does not mark every list as never updated.
+/// Fills missing list times from the provider time, so an older state file
+/// does not mark every list as never updated.
 pub fn backfill(data: &mut DataSnapshot) {
     for key in fetched_list_keys() {
         let Some(provider) = Provider::of_key(&key) else {
             continue;
         };
         let at = provider.fetched(data);
-        if at.timestamp() > 0 {
+        if at > 0 {
             data.list_fetched.entry(key).or_insert(at);
         }
     }
@@ -145,10 +134,6 @@ pub fn backfill(data: &mut DataSnapshot) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn at(secs: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(secs, 0).unwrap()
-    }
 
     #[test]
     fn thresholds_per_list() {
@@ -163,9 +148,9 @@ mod tests {
     #[test]
     fn backfill_gives_lists_their_provider_time() {
         let mut data = DataSnapshot::empty();
-        data.hn_fetched = at(1_000);
-        data.reddit_fetched = at(3_000);
-        data.list_fetched.insert(hn_key("new"), at(2_000));
+        data.hn_fetched = 1_000;
+        data.reddit_fetched = 3_000;
+        data.list_fetched.insert(hn_key("new"), 2_000);
 
         backfill(&mut data);
 
@@ -182,11 +167,11 @@ mod tests {
     #[test]
     fn reddit_all_takes_newest_sub() {
         let times = stamp(
-            &HashMap::from([(reddit_key("golang"), at(100))]),
+            &HashMap::from([(reddit_key("golang"), 100)]),
             [reddit_key("rust")],
-            at(3_000),
+            3_000,
         );
-        assert_eq!(times[&reddit_key(config::FILTER_ALL)], at(3_000));
+        assert_eq!(times[&reddit_key(config::FILTER_ALL)], 3_000);
     }
 
     #[test]
@@ -210,13 +195,13 @@ mod tests {
     fn stale_lists_names_old_lists() {
         let now = 1_000_000;
         let mut data = DataSnapshot::empty();
-        data.hn_fetched = at(now);
-        data.gh_fetched = at(now);
-        data.reddit_fetched = at(now);
+        data.hn_fetched = now;
+        data.gh_fetched = now;
+        data.reddit_fetched = now;
         data.list_fetched
-            .insert(gh_key("weekly", "all"), at(now - 200_000));
+            .insert(gh_key("weekly", "all"), now - 200_000);
         data.list_fetched
-            .insert(reddit_key("ClaudeAI"), at(now - 100_000));
+            .insert(reddit_key("ClaudeAI"), now - 100_000);
         backfill(&mut data);
 
         let names: Vec<String> = stale_lists(&data, now)
@@ -229,10 +214,10 @@ mod tests {
 
     #[test]
     fn stamp_keeps_unfetched() {
-        let previous = HashMap::from([("a".to_string(), at(1)), ("b".to_string(), at(2))]);
-        let times = stamp(&previous, ["b".to_string(), "c".to_string()], at(9));
-        assert_eq!(times["a"], at(1));
-        assert_eq!(times["b"], at(9));
-        assert_eq!(times["c"], at(9));
+        let previous = HashMap::from([("a".to_string(), 1), ("b".to_string(), 2)]);
+        let times = stamp(&previous, ["b".to_string(), "c".to_string()], 9);
+        assert_eq!(times["a"], 1);
+        assert_eq!(times["b"], 9);
+        assert_eq!(times["c"], 9);
     }
 }

@@ -1,8 +1,8 @@
-use chrono::{DateTime, Utc};
 use maud::{Markup, PreEscaped, html};
 
 use super::shell::page_shell;
 use super::utils::{SEP, fmt_num, format_time_ago};
+use crate::cache::unix_now;
 use crate::cache::{DataSnapshot, Provider, gh_key, hn_key, reddit_key};
 use crate::config;
 use crate::list_age::{ListAge, list_age};
@@ -10,9 +10,8 @@ use crate::providers::github::{GhTrending, TrendingRepo};
 use crate::providers::hackernews::HnStory;
 use crate::providers::reddit::{RedditFeed, RedditPost};
 
-/// The first-paint selection. Values match the select/radio values in the
-/// dashboard markup: HN page name, GH period, lowercased GH language, and the
-/// configured Reddit subreddit name.
+/// The first-paint selection. Values match the dashboard's select/radio
+/// values (GH language lowercased).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct View {
     pub hn: String,
@@ -92,8 +91,8 @@ fn is_hex_color(value: &str) -> bool {
         && bytes[1..].iter().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// GitHub trending keys use the display name (`Rust`); the DOM uses lowercase
-/// (`rust`). `all` is its own key in both.
+/// GitHub keys use the display name (`Rust`), the DOM lowercase (`rust`).
+/// `all` is the same in both.
 pub fn lang_display(value: &str) -> Option<&'static str> {
     if value == config::FILTER_ALL {
         return Some(config::FILTER_ALL);
@@ -109,7 +108,7 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
     let list_version = |provider: Provider| provider.version(data).max(0) as u64;
     // The badge describes the list on screen; the client re-checks it on every
     // list switch, fragment swap, and time refresh.
-    let now = Utc::now().timestamp();
+    let now = unix_now();
     let stale = |key: String| list_age(data, &key).is_stale(now);
 
     page_shell(super::DASHBOARD_CSS, html! {
@@ -208,7 +207,7 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
 
 /// One provider's age in the footer: when it last updated any list. `data-ts`
 /// doubles as the client's data version for that provider.
-fn provider_age(provider: Provider, fetched: DateTime<Utc>) -> Markup {
+fn provider_age(provider: Provider, fetched: i64) -> Markup {
     let (label, title) = match provider {
         Provider::Hn => (
             "HN",
@@ -233,7 +232,7 @@ fn provider_age(provider: Provider, fetched: DateTime<Utc>) -> Markup {
             ),
         ),
     };
-    let ts = fetched.timestamp().max(0) as u64;
+    let ts = fetched.max(0) as u64;
     html! {
         span.provider-age data-provider=(provider.slug()) data-ts=(ts) title=(title) {
             (label) " "
@@ -275,7 +274,7 @@ fn panel_header(
     }
 }
 
-// Item renderers
+// ── Item renderers ──────────────────────────────────────────────────
 
 fn render_hn_story(story: &HnStory) -> Markup {
     let hn_url = safe_http_url(&story.hn_url).unwrap_or("#");
@@ -380,7 +379,8 @@ fn render_reddit_post(post: &RedditPost) -> Markup {
     }
 }
 
-// Fragment renderers. Each returns a complete <ol> that the client can swap in.
+// ── Fragment renderers ──────────────────────────────────────────────
+// Each returns a complete <ol> the client swaps in.
 
 pub fn render_hn_fragment(
     name: &str,
@@ -456,10 +456,10 @@ pub fn render_reddit_custom_fragment(posts: &[RedditPost], version: u64, age: Li
     }
 }
 
-// Collection renderers
+// ── Collection renderers ────────────────────────────────────────────
 
-/// Selected list first so the no-JS `:first-of-type` rule and the server
-/// render agree even when a cookie selects a non-default page.
+/// Selected list first, so the no-JS `:first-of-type` rule matches the server
+/// render even when a cookie selects a non-default page.
 fn hn_order(view: &View) -> Vec<&'static str> {
     let mut pages: Vec<&'static str> = config::HN_PAGES.iter().map(|&(name, _)| name).collect();
     pages.sort_by_key(|name| (*name != view.hn.as_str()) as u8);
@@ -562,7 +562,7 @@ mod tests {
 
     #[test]
     fn panel_marked_stale_from_selected_list() {
-        let now = Utc::now();
+        let now = unix_now();
         let mut data = DataSnapshot::empty();
         data.hn_fetched = now;
         data.gh_fetched = now;
@@ -570,7 +570,7 @@ mod tests {
         crate::list_age::backfill(&mut data);
         // The selected weekly list is two days old; the daily one is fresh.
         data.list_fetched
-            .insert(gh_key("weekly", "all"), now - chrono::TimeDelta::days(2));
+            .insert(gh_key("weekly", "all"), now - 2 * 86_400);
         let view = View {
             period: "weekly".into(),
             ..View::default()

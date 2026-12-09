@@ -6,6 +6,7 @@ use axum::body::Body;
 use axum::http::header::{CACHE_CONTROL, COOKIE, ETAG, IF_NONE_MATCH, VARY};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use bytes::Bytes;
 
 use crate::render::{self, View};
 
@@ -96,8 +97,8 @@ pub(super) fn parse_cookies(headers: &HeaderMap) -> HashMap<String, String> {
     cookies
 }
 
-/// Returns a 304 Not Modified response if If-None-Match matches the ETag.
-/// Handles multi-value headers and the wildcard `*`.
+/// 304 when If-None-Match matches the ETag, including multi-value headers
+/// and `*`.
 pub(super) fn not_modified(
     headers: &HeaderMap,
     etag: &str,
@@ -167,13 +168,26 @@ fn preferred_encoding(accept: &str) -> Option<&'static str> {
     }
 }
 
-/// The best encoding the request accepts, from its `Accept-Encoding` header.
 pub(super) fn accepted_encoding(headers: &HeaderMap) -> Option<&'static str> {
     let accept = headers
         .get("accept-encoding")
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
     preferred_encoding(accept)
+}
+
+/// Picks the pre-compressed copy the request accepts, with its `Content-Encoding`.
+pub(super) fn negotiated_body(
+    headers: &HeaderMap,
+    html: &Bytes,
+    gzip: &Bytes,
+    zstd: &Bytes,
+) -> (Bytes, Option<&'static str>) {
+    match accepted_encoding(headers) {
+        Some("zstd") => (zstd.clone(), Some("zstd")),
+        Some("gzip") => (gzip.clone(), Some("gzip")),
+        _ => (html.clone(), None),
+    }
 }
 
 #[cfg(test)]

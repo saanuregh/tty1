@@ -9,10 +9,10 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, RE
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
-use chrono::Utc;
 
-use super::request::{accepted_encoding, not_modified, parse_cookies, parse_query, select_view};
+use super::request::{negotiated_body, not_modified, parse_cookies, parse_query, select_view};
 use super::{BoundedCache, X_DATA_VERSION, try_render_slot};
+use crate::cache::unix_now;
 use crate::cache::{self, AppState, HtmlSnapshot};
 use crate::config;
 use crate::render::{self, View};
@@ -21,13 +21,21 @@ const VARY_PAGE: &str = "Accept-Encoding, Cookie";
 
 struct SettingsPage {
     html: Bytes,
+    gzip: Bytes,
+    zstd: Bytes,
     etag: String,
 }
 
 static SETTINGS_PAGE: LazyLock<SettingsPage> = LazyLock::new(|| {
-    let html = Bytes::from(render::render_settings_page());
-    let etag = cache::compute_etag(&html);
-    SettingsPage { html, etag }
+    let html = render::render_settings_page();
+    let etag = cache::compute_etag(html.as_bytes());
+    let (html, gzip, zstd) = cache::encode_parts(html).expect("settings page compression failed");
+    SettingsPage {
+        html,
+        gzip,
+        zstd,
+        etag,
+    }
 });
 
 static CUSTOM_PAGES: LazyLock<BoundedCache<String, HtmlSnapshot>> =
@@ -47,8 +55,8 @@ pub(super) async fn index(
         state.html.load_full()
     } else {
         let data = state.data.load_full();
-        let version = data.last_fetched.timestamp();
-        let time_bucket = Utc::now().timestamp() / config::HTML_REFRESH_SECS as i64;
+        let version = data.last_fetched;
+        let time_bucket = unix_now() / config::HTML_REFRESH_SECS as i64;
         let cache_key = format!(
             "{version}:{time_bucket}:{}|{}|{}|{}",
             view.hn, view.period, view.lang, view.sub
@@ -102,11 +110,7 @@ fn page_response(snapshot: &HtmlSnapshot, headers: &HeaderMap, personalized: boo
         return r;
     }
 
-    let (body, encoding) = match accepted_encoding(headers) {
-        Some("zstd") => (snapshot.zstd.clone(), Some("zstd")),
-        Some("gzip") => (snapshot.gzip.clone(), Some("gzip")),
-        _ => (snapshot.html.clone(), None),
-    };
+    let (body, encoding) = negotiated_body(headers, &snapshot.html, &snapshot.gzip, &snapshot.zstd);
 
     let mut builder = Response::builder()
         .header(VARY, VARY_PAGE)
@@ -118,7 +122,7 @@ fn page_response(snapshot: &HtmlSnapshot, headers: &HeaderMap, personalized: boo
     if let Some(enc) = encoding {
         builder = builder.header(CONTENT_ENCODING, enc);
     }
-    // Auto-refresh loading page only — data pages don't refresh to preserve scroll/tab state.
+    // Only the loading page auto-refreshes; data pages would lose scroll and tab state.
     if snapshot.is_loading {
         builder = builder.header(REFRESH, &*max_age);
     }
@@ -131,11 +135,15 @@ pub(super) async fn settings(headers: HeaderMap) -> Response {
     {
         return response;
     }
-    Response::builder()
+    let page = &*SETTINGS_PAGE;
+    let (body, encoding) = negotiated_body(&headers, &page.html, &page.gzip, &page.zstd);
+    let mut builder = Response::builder()
         .header(CONTENT_TYPE, "text/html; charset=utf-8")
         .header(VARY, "Accept-Encoding")
         .header(ETAG, &SETTINGS_PAGE.etag)
-        .header(CACHE_CONTROL, "no-cache")
-        .body(Body::from(SETTINGS_PAGE.html.clone()))
-        .expect("valid response")
+        .header(CACHE_CONTROL, "no-cache");
+    if let Some(enc) = encoding {
+        builder = builder.header(CONTENT_ENCODING, enc);
+    }
+    builder.body(Body::from(body)).expect("valid response")
 }

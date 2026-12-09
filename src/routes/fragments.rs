@@ -10,7 +10,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, VA
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
-use super::request::{accepted_encoding, not_modified, parse_query};
+use super::request::{accepted_encoding, negotiated_body, not_modified, parse_query};
 use super::{BoundedCache, X_DATA_VERSION, try_render_slot};
 use crate::cache::{self, AppState, Fragment, Provider};
 use crate::config;
@@ -85,8 +85,8 @@ fn custom_langs(raw: Option<&String>) -> Vec<String> {
     langs
 }
 
-/// Private list built from the selected subreddits; never shared or cached
-/// beyond this server's bounded per-version cache.
+/// Private list of the selected subreddits; cached only in this server's
+/// bounded per-version cache.
 async fn custom_reddit_fragment(
     state: &AppState,
     raw_subs: Option<&String>,
@@ -153,9 +153,9 @@ async fn custom_gh_fragment(
     .await
 }
 
-/// Serves a custom list from the per-version cache, or renders it with
-/// `render` (given the list version, returning the HTML and item count) on a
-/// blocking thread: Maud rendering and compression are CPU-bound.
+/// Serves a custom list from the per-version cache, or renders it on a
+/// blocking thread, since Maud and compression are CPU-bound. `render` takes
+/// the list version and returns the HTML and item count.
 async fn custom_fragment(
     headers: &HeaderMap,
     provider: &'static str,
@@ -245,8 +245,8 @@ fn fragment_body(
     headers: &HeaderMap,
     version_matches: bool,
 ) -> Response {
-    // A client can briefly hold a newer shell than the fragment store. Do not
-    // let that response be cached under the requested version.
+    // A client can briefly hold a newer shell than the fragment store; do not
+    // cache this response under the requested version.
     let cache_control = if version_matches {
         "public, max-age=60"
     } else {
@@ -258,11 +258,7 @@ fn fragment_body(
         return r;
     }
 
-    let (body, encoding) = match accepted_encoding(headers) {
-        Some("zstd") => (fragment.zstd.clone(), Some("zstd")),
-        Some("gzip") => (fragment.gzip.clone(), Some("gzip")),
-        _ => (fragment.html.clone(), None),
-    };
+    let (body, encoding) = negotiated_body(headers, &fragment.html, &fragment.gzip, &fragment.zstd);
 
     let mut builder = Response::builder()
         .header(VARY, "Accept-Encoding")

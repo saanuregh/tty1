@@ -1,13 +1,11 @@
-// Bump VERSION when you want to force-clear all cached content. Day-to-day
-// changes are handled by stale-while-revalidate: the browser serves cached
-// content instantly and refreshes in background, so users get new content
-// on the next load without a version bump.
+// Bump VERSION only to force-clear every cache. Stale-while-revalidate
+// delivers ordinary changes on the next load.
 const VERSION = "v8";
 const CACHE_NAME = `tty1-${VERSION}`;
 
-// "/" is deliberately absent: install runs on the first visit, which may land
-// during a cold start, and precaching the loading page would pin it as the
-// first paint of every later navigation. "/" is cached on first navigation.
+// "/" is absent on purpose: install may run during a cold start, and
+// precaching the loading page would pin it as every later first paint.
+// "/" is cached on its first navigation instead.
 const PRECACHE = [
 	"/manifest.json",
 	"/icon-192.png",
@@ -87,11 +85,10 @@ self.addEventListener("fetch", (event) => {
 	}
 
 	if (url.pathname === "/") {
-		// Only a document navigation gets the cache. A fetch() from the dashboard bundle must
-		// reach the network, or the auto-update poll just reads this cache back.
+		// Only navigations use the cache. The dashboard's fetch() of "/" must reach
+		// the network, or the auto-update poll reads this cache back.
 		if (event.request.mode !== "navigate") return;
 
-		// Stale-while-revalidate: instant load, background refresh.
 		event.respondWith(
 			(async () => {
 				const cache = await caches.open(CACHE_NAME);
@@ -129,8 +126,8 @@ self.addEventListener("fetch", (event) => {
 		return;
 	}
 
-	// Precache list only. Other paths (notably /settings) must reach the
-	// network; caching them cache-first would pin an old page forever.
+	// Precache list only. Other paths, notably /settings, must reach the
+	// network, or cache-first would pin an old page forever.
 	if (!PRECACHE.includes(url.pathname)) return;
 
 	event.respondWith(

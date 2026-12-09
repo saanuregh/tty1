@@ -1,8 +1,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
-
+use crate::cache::unix_now;
 use crate::cache::{
     DataSnapshot, FragmentSnapshot, HtmlSnapshot, Provider, SharedData, SharedFragments,
     SharedHtml, gh_key, hn_key, reddit_key,
@@ -16,13 +15,11 @@ use crate::providers::{github, hackernews, reddit};
 use crate::render::View;
 use crate::state::StateStore;
 
-/// Each provider loop (HN, GitHub, Reddit) writes the shared snapshot. Each
-/// holds this across load-merge-store-save so none overwrites another's update.
-/// Held only for synchronous work, never across an await.
+/// Each provider loop holds this across load-merge-store-save so none
+/// overwrites another's update. Never held across an await.
 static SNAPSHOT_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-/// HN on its own loop: the API is fast and unlimited, so it refreshes far more
-/// often than GitHub.
+/// HN's API is fast and unlimited, so it refreshes far more often than GitHub.
 pub async fn run_hn_scraper(
     data: SharedData,
     html: SharedHtml,
@@ -44,8 +41,8 @@ pub async fn run_hn_scraper(
     }
 }
 
-/// GitHub on its own, slower loop: Trending changes a few times a day and
-/// GitHub blocks heavy scraping.
+/// Slow loop: Trending changes a few times a day and GitHub blocks heavy
+/// scraping.
 pub async fn run_github_scraper(
     data: SharedData,
     html: SharedHtml,
@@ -57,9 +54,9 @@ pub async fn run_github_scraper(
     let slow_interval = Duration::from_secs(config::GITHUB_SLOW_PERIODS_INTERVAL_SECS);
     wait_for_first_cycle("github", data.load().gh_fetched, interval).await;
     loop {
-        // The saved time survives restarts; a failed full cycle leaves it
-        // unchanged, so the next cycle tries every period again.
-        let full = due(data.load().gh_full_fetched, slow_interval, Utc::now());
+        // A failed full cycle leaves the saved time unchanged, so the next
+        // cycle retries every period.
+        let full = due(data.load().gh_full_fetched, slow_interval, unix_now());
         let periods = if full {
             config::GITHUB_PERIODS
         } else {
@@ -75,8 +72,8 @@ pub async fn run_github_scraper(
     }
 }
 
-/// Reddit on its own, shorter cycle: each pass fetches a random subset, so a
-/// shorter interval keeps every subreddit fresh while spreading the requests.
+/// Each pass fetches a random subset, so a short interval keeps every
+/// subreddit fresh while spreading the requests.
 pub async fn run_reddit_scraper(
     data: SharedData,
     html: SharedHtml,
@@ -102,10 +99,10 @@ pub async fn run_reddit_scraper(
     }
 }
 
-/// Data restored from disk is still fresh after a restart, so the first cycle
-/// waits out the rest of its interval instead of fetching at once.
-async fn wait_for_first_cycle(provider: &str, fetched: chrono::DateTime<Utc>, interval: Duration) {
-    let wait = remaining(fetched, interval, Utc::now());
+/// Restored data is still fresh, so the first cycle waits out the rest of its
+/// interval.
+async fn wait_for_first_cycle(provider: &str, fetched: i64, interval: Duration) {
+    let wait = remaining(fetched, interval, unix_now());
     if !wait.is_zero() {
         tracing::info!(
             provider,
@@ -116,20 +113,16 @@ async fn wait_for_first_cycle(provider: &str, fetched: chrono::DateTime<Utc>, in
     }
 }
 
-/// How much of `interval` is left since `since`. A time in the future (clock
-/// moved back) counts as just now, so the wait never exceeds `interval`.
-fn remaining(
-    since: chrono::DateTime<Utc>,
-    interval: Duration,
-    now: chrono::DateTime<Utc>,
-) -> Duration {
-    let age = (now - since).to_std().unwrap_or(Duration::ZERO);
+/// Time left of `interval` since `since`. A future time (clock moved back)
+/// counts as now, so the wait never exceeds `interval`.
+fn remaining(since: i64, interval: Duration, now: i64) -> Duration {
+    let age = Duration::from_secs(u64::try_from(now.saturating_sub(since)).unwrap_or(0));
     interval.saturating_sub(age)
 }
 
-/// Whether `interval` has passed since `since`. A time in the future (the clock
-/// moved back) counts as due, so a bad saved time cannot block a refresh.
-fn due(since: chrono::DateTime<Utc>, interval: Duration, now: chrono::DateTime<Utc>) -> bool {
+/// A future `since` (clock moved back) counts as due, so a bad saved time
+/// cannot block a refresh.
+fn due(since: i64, interval: Duration, now: i64) -> bool {
     since > now || remaining(since, interval, now).is_zero()
 }
 
@@ -139,20 +132,20 @@ fn jittered_interval(interval: Duration, jitter_secs: u64) -> Duration {
     interval - Duration::from_secs(jitter_secs) + jitter
 }
 
-/// Separate from scraper: re-renders the shell every minute so server-rendered
-/// relative timestamps stay fresh for no-JS/first-paint clients. Fragments are
-/// immutable per data version and are refreshed in the browser after insertion.
+/// Re-renders the shell every minute so server-rendered relative times stay
+/// fresh for no-JS and first-paint clients. Fragments are immutable per data
+/// version; the browser refreshes their times.
 pub async fn run_html_refresher(data: SharedData, html: SharedHtml, interval: Duration) {
     loop {
         tokio::time::sleep(interval).await;
-        if data.load().last_fetched.timestamp() > 0 {
+        if data.load().last_fetched > 0 {
             rebuild_shell(&data, &html).await;
         }
     }
 }
 
-/// Data changes rebuild both stores; fragments swap first so a poll that sees
-/// the new shell version can already fetch matching fragments.
+/// Fragments swap before the shell, so a poll that sees the new shell version
+/// can already fetch matching fragments.
 async fn rebuild_snapshots(data: &SharedData, html: &SharedHtml, fragments: &SharedFragments) {
     let snap = data.load_full();
     let check = snap.clone();
@@ -197,13 +190,13 @@ async fn rebuild_snapshots(data: &SharedData, html: &SharedHtml, fragments: &Sha
     }
 }
 
-/// Time-only refresh: fragments are immutable per data version, so only the
-/// shell needs new relative timestamps.
+/// Fragments are immutable per data version, so only the shell needs new
+/// relative times.
 async fn rebuild_shell(data: &SharedData, html: &SharedHtml) {
     let snap = data.load_full();
     let check = snap.clone();
     let start = Instant::now();
-    // spawn_blocking: Maud rendering is CPU-bound and would block the async runtime.
+    // Maud rendering is CPU-bound and would block the async runtime.
     match tokio::task::spawn_blocking(move || HtmlSnapshot::from_data(&snap, &View::default()))
         .await
     {
@@ -223,12 +216,12 @@ async fn rebuild_shell(data: &SharedData, html: &SharedHtml) {
 
 /// Strictly increasing, so two publishes in one wall-clock second still get
 /// distinct versions and ETags.
-fn next_fetched(current: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
-    let now = Utc::now();
-    if now.timestamp() > current.timestamp() {
+fn next_fetched(current: i64) -> i64 {
+    let now = unix_now();
+    if now > current {
         now
     } else {
-        current + chrono::TimeDelta::seconds(1)
+        current.saturating_add(1)
     }
 }
 
@@ -374,10 +367,10 @@ async fn fetch_and_update_reddit(
     true
 }
 
-/// Names a provider's stale lists after its publish, so a list that keeps
+/// Logs a provider's stale lists after its publish, so a list that keeps
 /// failing or being skipped shows in the logs, not only as a badge.
 fn warn_stale(data: &DataSnapshot, provider: Provider) {
-    let now = Utc::now().timestamp();
+    let now = unix_now();
     let stale: Vec<String> = list_age::fetched_list_keys()
         .into_iter()
         .filter(|key| provider.owns_key(key) && list_age::list_age(data, key).is_stale(now))
@@ -398,7 +391,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let store = StateStore::new(dir.clone());
         let mut start = DataSnapshot::empty();
-        let old = chrono::DateTime::from_timestamp(1_000, 0).unwrap();
+        let old = 1_000;
         start.list_fetched = HashMap::from([
             (crate::cache::gh_key("daily", "go"), old),
             (crate::cache::gh_key("weekly", "rust"), old),
@@ -432,44 +425,45 @@ mod tests {
 
     #[test]
     fn publish_versions_are_strictly_increasing() {
-        let now = Utc::now();
+        let now = unix_now();
         let next = next_fetched(now);
 
-        assert!(next.timestamp() > now.timestamp());
-        assert!(next_fetched(next).timestamp() > next.timestamp());
-    }
-
-    fn at(seconds: i64) -> chrono::DateTime<Utc> {
-        chrono::DateTime::from_timestamp(seconds, 0).unwrap()
+        assert!(next > now);
+        assert!(next_fetched(next) > next);
     }
 
     #[test]
     fn remaining_waits_out_the_rest_of_the_interval() {
         let interval = Duration::from_secs(600);
-        assert_eq!(
-            remaining(at(1_000), interval, at(1_200)),
-            Duration::from_secs(400)
-        );
+        assert_eq!(remaining(1_000, interval, 1_200), Duration::from_secs(400));
     }
 
     #[test]
     fn remaining_is_zero_once_the_interval_passed() {
         let interval = Duration::from_secs(600);
-        assert!(remaining(at(1_000), interval, at(1_600)).is_zero());
-        assert!(remaining(at(0), interval, at(1_000_000)).is_zero());
+        assert!(remaining(1_000, interval, 1_600).is_zero());
+        assert!(remaining(0, interval, 1_000_000).is_zero());
     }
 
     #[test]
     fn remaining_never_exceeds_the_interval_when_the_clock_moved_back() {
         let interval = Duration::from_secs(600);
-        assert_eq!(remaining(at(5_000), interval, at(1_000)), interval);
+        assert_eq!(remaining(5_000, interval, 1_000), interval);
     }
 
     #[test]
     fn due_treats_a_future_time_as_due() {
         let interval = Duration::from_secs(600);
-        assert!(due(at(5_000), interval, at(1_000)));
-        assert!(!due(at(1_000), interval, at(1_200)));
-        assert!(due(at(1_000), interval, at(1_600)));
+        assert!(due(5_000, interval, 1_000));
+        assert!(!due(1_000, interval, 1_200));
+        assert!(due(1_000, interval, 1_600));
+    }
+
+    #[test]
+    fn extreme_saved_times_do_not_overflow() {
+        let interval = Duration::from_secs(600);
+        assert!(remaining(i64::MIN, interval, 1_000).is_zero());
+        assert_eq!(remaining(i64::MAX, interval, -1_000), interval);
+        assert_eq!(next_fetched(i64::MAX), i64::MAX);
     }
 }

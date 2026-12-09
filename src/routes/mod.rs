@@ -1,6 +1,5 @@
-//! HTTP routes. Handlers live in modules by concern; this module holds the
-//! router, the security headers, the small API, and state shared between
-//! handlers (render slots and the bounded caches).
+//! Router, security headers, the small API, and state shared between
+//! handlers (render slots, bounded caches). Handlers live in submodules.
 
 mod fragments;
 mod pages;
@@ -14,7 +13,6 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
-use axum::error_handling::HandleErrorLayer;
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::http::header::{
@@ -22,13 +20,11 @@ use axum::http::header::{
     X_FRAME_OPTIONS,
 };
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tower::ServiceBuilder;
-use tower::timeout::TimeoutLayer;
-use tower_http::compression::CompressionLayer;
 
+use crate::cache::unix_now;
 use crate::cache::{self, AppState, Provider};
 use crate::config;
 use crate::list_age;
@@ -111,16 +107,15 @@ pub fn router(state: AppState) -> Router {
         .route("/sw.js", get(static_files::sw))
         .layer(middleware::from_fn(security_headers))
         .with_state(state)
-        .layer(
-            ServiceBuilder::new()
-                .layer(HandleErrorLayer::new(|_: tower::BoxError| async {
-                    StatusCode::REQUEST_TIMEOUT
-                }))
-                .layer(TimeoutLayer::new(Duration::from_secs(
-                    config::HANDLER_TIMEOUT_SECS,
-                )))
-                .layer(CompressionLayer::new()),
-        )
+        .layer(middleware::from_fn(request_timeout))
+}
+
+async fn request_timeout(request: Request, next: Next) -> Response {
+    let limit = Duration::from_secs(config::HANDLER_TIMEOUT_SECS);
+    match tokio::time::timeout(limit, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
 }
 
 // ── Security middleware ─────────────────────────────────────────────
@@ -152,7 +147,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
 // ── API ─────────────────────────────────────────────────────────────
 
 async fn api_health(State(state): State<AppState>) -> Response {
-    let (status, body) = health(&state.data.load(), chrono::Utc::now().timestamp());
+    let (status, body) = health(&state.data.load(), unix_now());
     Response::builder()
         .status(status)
         .header(CONTENT_TYPE, "text/plain; charset=utf-8")
@@ -165,7 +160,7 @@ async fn api_health(State(state): State<AppState>) -> Response {
 /// Stale lists keep the `200`: a monitor must not restart a server over one
 /// dead subreddit.
 fn health(data: &cache::DataSnapshot, now: i64) -> (StatusCode, String) {
-    if data.last_fetched.timestamp() <= 0 {
+    if data.last_fetched <= 0 {
         return (StatusCode::SERVICE_UNAVAILABLE, "loading".to_string());
     }
     let mut body = "ok".to_string();
@@ -180,8 +175,8 @@ fn health(data: &cache::DataSnapshot, now: i64) -> (StatusCode, String) {
     (StatusCode::OK, body)
 }
 
-/// Cheap poll target for the dashboard's auto-update. About 40 bytes, so a tab
-/// can check every minute without refetching the page.
+/// Tiny poll target for auto-update, so a tab can check often without
+/// refetching the page.
 async fn api_version(State(state): State<AppState>) -> Response {
     let html = state.html.load();
     let fragments = state.fragments.load();
@@ -214,27 +209,21 @@ mod tests {
 
     #[test]
     fn health_lists_stale_lists() {
-        let now = chrono::Utc::now();
+        let now = unix_now();
         let mut data = cache::DataSnapshot::empty();
-        assert_eq!(
-            health(&data, now.timestamp()).0,
-            StatusCode::SERVICE_UNAVAILABLE
-        );
+        assert_eq!(health(&data, now).0, StatusCode::SERVICE_UNAVAILABLE);
 
         data.last_fetched = now;
         data.hn_fetched = now;
         data.gh_fetched = now;
         data.reddit_fetched = now;
         list_age::backfill(&mut data);
-        assert_eq!(
-            health(&data, now.timestamp()),
-            (StatusCode::OK, "ok".to_string())
-        );
+        assert_eq!(health(&data, now), (StatusCode::OK, "ok".to_string()));
 
         data.list_fetched
-            .insert(cache::reddit_key("zig"), now - chrono::TimeDelta::hours(9));
+            .insert(cache::reddit_key("zig"), now - 9 * 3600);
         assert_eq!(
-            health(&data, now.timestamp()),
+            health(&data, now),
             (StatusCode::OK, "ok\nstale reddit:zig 9h".to_string())
         );
     }

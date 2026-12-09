@@ -14,15 +14,21 @@ vendored-tls = ["reqwest/native-tls-vendored"]
 
 [dependencies]
 arc-swap = "1"
-axum = "0.8"
+astral-html = "0.0.4"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "tracing"] }
 bytes = "1"
-chrono = { version = "0.4", features = ["serde"] }
 fastrand = "2"
 flate2 = "1"
 # Query decoding; already in the dependency tree through axum.
 form_urlencoded = "1"
-futures = "0.3"
-maud = { version = "0.27", features = ["axum"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+# Not used in code: pins idna's stub back end so reqwest's URL parsing skips the
+# ICU4X crates. Non-ASCII hostnames are rejected; every host tty1 calls is ASCII.
+idna_adapter = "=1.0.0"
+maud = "0.27"
+# CSP script hashes; base64 is a local helper. On Linux OpenSSL is already linked
+# for TLS. On macOS and Windows this adds a system OpenSSL requirement.
+openssl = "0.10"
 # Cookie decoding; already in the dependency tree through axum.
 percent-encoding = "2"
 # native-tls-vendored: Reddit fingerprints rustls and blocks it; vendored OpenSSL
@@ -31,34 +37,20 @@ reqwest = {
   version = "0.13",
   default-features = false,
   features = [
-    "brotli",
-    "cookies",
-    "deflate",
     "gzip",
     "json",
     "native-tls",
     "socks",
   ],
 }
-reqwest-middleware = "0.5"
-reqwest-tracing = "0.7"
-scraper = { version = "0.29", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# CSP script hashes. Base64 is a local helper, not a second dependency.
-sha2 = "0.11"
-thiserror = "2"
 tokio = {
   version = "1",
   features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"],
 }
-tower = { version = "0.5", features = ["timeout"] }
-tower-http = {
-  version = "0.7",
-  features = ["compression-gzip", "compression-zstd"],
-}
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber = "0.3"
 zstd = { version = "0.14", default-features = false }
 
 [profile.release]

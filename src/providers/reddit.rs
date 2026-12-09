@@ -12,8 +12,8 @@ use crate::config;
 /// Key: subreddit name (lowercase) or "all" for the merged top-N view.
 pub type RedditFeed = HashMap<String, Vec<RedditPost>>;
 
-/// What a fetch cycle returns before it is merged with the previous snapshot.
-/// Holds subreddit keys only — the "all" view is derived after the merge.
+/// A fetch cycle's result before the merge. Subreddit keys only: "all" is
+/// derived after the merge.
 pub type RedditFetch = HashMap<String, Result<Vec<RedditPost>, FetchError>>;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -38,11 +38,10 @@ pub struct RedditPost {
     pub stickied: bool,
 }
 
-/// Persisted form of one post. Mirrors `RedditPost` instead of reusing its serde
-/// impls: `stickied` is `skip_serializing` for the API shape, and a field added
-/// there later must not vanish from the state file silently. Fields are already
-/// finalized (absolute permalink, lowercase subreddit), so restoring does not
-/// call `finalize`.
+/// Persisted mirror of `RedditPost`, whose serde skips `stickied`; a field
+/// added there must not silently vanish from the state file. Fields are
+/// already finalized (absolute permalink, lowercase subreddit), so restore
+/// skips `finalize`.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct PersistedRedditPost {
     title: String,
@@ -122,9 +121,8 @@ impl RedditPost {
     }
 }
 
-/// Fetch `subreddits` in order, paced like someone browsing. The merged "all"
-/// view is NOT built here: it must be derived after the merge so it can draw
-/// on retained data too. Subreddits not requested are absent from the result.
+/// Fetch `subreddits` in order, paced like someone browsing. Builds no "all"
+/// view: it is derived after the merge so it can use retained data.
 pub async fn fetch_reddit_feed(
     client: &Client,
     session: &mut RedditSession,
@@ -147,8 +145,8 @@ pub async fn fetch_reddit_feed(
             );
             tokio::time::sleep(pause).await;
         }
-        // One failed token request fails the rest of the cycle: asking again
-        // for every subreddit would only hammer the token endpoint.
+        // A failed token request ends the cycle; retrying per subreddit would
+        // hammer the token endpoint.
         if let Err(e) = session.ensure_token(client).await {
             tracing::error!(error = %error_chain(&e), "reddit: token request failed");
             for &rest in &subreddits[i..] {
@@ -160,9 +158,8 @@ pub async fn fetch_reddit_feed(
         rate_limit_wait = pause;
         feed.insert(sub.to_lowercase(), result);
 
-        // A 401 drops the token. One fresh token per cycle is worth trying;
-        // a second 401 means Reddit is rejecting this client, and a new
-        // token and device for every remaining subreddit would only look worse.
+        // Try one fresh token per cycle after a 401. A second 401 means Reddit
+        // rejects this client; more new tokens and devices would look worse.
         if !session.has_token() {
             if renewed_after_401 {
                 tracing::error!("reddit: repeated 401, stopping this cycle");
@@ -177,9 +174,8 @@ pub async fn fetch_reddit_feed(
     feed
 }
 
-/// Subreddits to fetch this cycle, in request order: a random subset, plus
-/// every configured subreddit with no posts yet, so a cold start fills every
-/// panel instead of leaving some blank until a later cycle picks them.
+/// This cycle's subreddits in request order: a random subset plus every
+/// subreddit with no posts yet, so a cold start fills every panel.
 pub fn plan_cycle(feed: &RedditFeed, rng: &mut fastrand::Rng) -> Vec<&'static str> {
     let mut cycle = pick_subset(config::REDDIT_SUBREDDITS, rng);
     for &sub in config::REDDIT_SUBREDDITS {
@@ -194,8 +190,8 @@ pub fn plan_cycle(feed: &RedditFeed, rng: &mut fastrand::Rng) -> Vec<&'static st
     cycle
 }
 
-/// Shuffled subset of `subreddits`, sized at a random percentage between
-/// `REDDIT_SUBSET_MIN_PERCENT` and `REDDIT_SUBSET_MAX_PERCENT`, never empty.
+/// Shuffled subset of `subreddits` at a random size in the configured
+/// percent range; never empty.
 fn pick_subset<'a>(subreddits: &[&'a str], rng: &mut fastrand::Rng) -> Vec<&'a str> {
     let percent = rng.u64(config::REDDIT_SUBSET_MIN_PERCENT..=config::REDDIT_SUBSET_MAX_PERCENT);
     let count = (subreddits.len() as u64 * percent).div_ceil(100).max(1) as usize;
@@ -216,8 +212,8 @@ fn request_gap(rng: &mut fastrand::Rng) -> Duration {
     Duration::from_millis(millis)
 }
 
-/// How long to wait before the next request when the rate-limit window is
-/// nearly spent: until the reset plus a little random slack, capped.
+/// Wait when the rate-limit window is nearly spent: until the reset plus
+/// random slack, capped.
 fn rate_limit_pause(
     remaining: Option<f64>,
     reset_secs: Option<u64>,
@@ -232,8 +228,7 @@ fn rate_limit_pause(
     ))
 }
 
-/// Top N posts across every subreddit, by score. Skips an existing "all" key so
-/// it is safe to call on a map that already holds one.
+/// Top posts across all subreddits by score. Ignores an existing "all" key.
 pub fn build_all_view(feed: &RedditFeed) -> Vec<RedditPost> {
     let mut all: Vec<RedditPost> = feed
         .iter()
@@ -245,11 +240,11 @@ pub fn build_all_view(feed: &RedditFeed) -> Vec<RedditPost> {
     all
 }
 
-// ===== Active source: OAuth API as the Android app =====
+// ===== OAuth API as the Android app =====
 
-/// One subreddit's hot listing. Also returns how long to pause afterwards when
-/// the rate-limit window is nearly spent. No retry: a failed key keeps its
-/// previous data, and after a 401 the next key gets a fresh token.
+/// One subreddit's hot listing, plus a pause if the rate-limit window is
+/// nearly spent. No retry: a failed key keeps its previous data, and after a
+/// 401 the next key gets a fresh token.
 async fn fetch_listing(
     client: &Client,
     session: &mut RedditSession,
@@ -257,7 +252,7 @@ async fn fetch_listing(
     rng: &mut fastrand::Rng,
 ) -> (Result<Vec<RedditPost>, FetchError>, Option<Duration>) {
     let url = format!(
-        // +5 margin for stickied/deleted posts filtered out during parsing.
+        // +5 covers stickied/deleted posts dropped while parsing.
         "{}/r/{}/hot?limit={}&raw_json=1",
         config::REDDIT_API_BASE,
         subreddit,
@@ -296,10 +291,9 @@ fn header_value<T: std::str::FromStr>(response: &reqwest::Response, name: &str) 
         .ok()
 }
 
-/// Posts from a listing body (`data.children[].data`), shared by the OAuth
-/// API and the retained public JSON fetch.
+/// Posts from a listing body (`data.children[].data`).
 fn parse_listing_json(body: &serde_json::Value) -> Result<Vec<RedditPost>, FetchError> {
-    // An error body (403, rate limit) has no listing at all — not an empty one.
+    // An error body (403, rate limit) has no listing; that is not an empty one.
     let Some(children) = body["data"]["children"].as_array() else {
         return Err(FetchError::EmptyPage);
     };
@@ -325,8 +319,8 @@ fn parse_listing_json(body: &serde_json::Value) -> Result<Vec<RedditPost>, Fetch
         }
     }
 
-    // A non-empty listing whose rows all fail to deserialize is schema drift,
-    // not an empty subreddit. Retain the previous posts instead of blanking it.
+    // Rows that all fail to deserialize mean schema drift, not an empty
+    // subreddit; keep the previous posts.
     if !children.is_empty() && malformed == children.len() {
         return Err(FetchError::EmptyPage);
     }

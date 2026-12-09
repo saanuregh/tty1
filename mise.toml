@@ -1,109 +1,63 @@
 [tools]
-rust = { version = "1.100.1", components = ["rust-analyzer", "clippy", "rustfmt"] }
-tombi = "1.11.3"
-hk = "2.14.0"
-biome = "2.6.9"
-bun = "1.4.5"
+rust = { version = "1.100", components = ["rust-analyzer", "clippy", "rustfmt"] }
+tombi = "1.11"
+hk = "2.15"
+biome = "2.6"
+bun = "1.4"
 
 [env]
 _.file = ".env"
 
-[tasks.dev]
-description = "Run development server"
-run = "cargo run"
-
-[tasks.dev-release]
-description = "Run optimized release binary"
-run = "cargo run --release"
-
 [tasks.fmt]
-description = "Format all files"
-run = [
-  "cargo fmt",
-  "tombi format Cargo.toml mise.toml",
-  "biome format --write",
-]
+description = "Format Rust, TOML, and frontend files"
+run = ["cargo fmt", "tombi format Cargo.toml mise.toml", "biome format --write"]
 
 [tasks.fmt-check]
-description = "Check formatting without writing"
-run = [
-  "cargo fmt --check",
-  "tombi format --check Cargo.toml mise.toml",
-  "biome format",
-]
+description = "Check formatting"
+run = ["cargo fmt --check", "tombi format --check Cargo.toml mise.toml", "biome format"]
 
 [tasks.frontend]
-description = "Bundle frontend modules and CSS into inline assets"
-run = [
-  "mise exec -- bun build src/static/js/dashboard.ts --outfile src/static/dashboard.bundle.js --target=browser --format=iife --minify",
-  "mise exec -- bun build src/static/js/settings.ts --outfile src/static/settings.bundle.js --target=browser --format=iife --minify",
-  "mise exec -- bun build src/static/css/dashboard.css --outfile src/static/dashboard.bundle.css --target=browser --minify",
-  "mise exec -- bun build src/static/css/settings.css --outfile src/static/settings.bundle.css --target=browser --minify",
-]
+description = "Bundle the frontend into src/static/*.bundle.{js,css} (OUT_DIR overrides)"
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+out="${OUT_DIR:-src/static}"
+for name in dashboard settings; do
+  bun build "src/static/js/$name.ts" --outfile "$out/$name.bundle.js" --target=browser --format=iife --minify
+  bun build "src/static/css/$name.css" --outfile "$out/$name.bundle.css" --target=browser --minify
+done
+"""
 
-[tasks.frontend-check]
-description = "Verify committed frontend bundles are current"
+[tasks.lint]
+description = "Check bundles are current, then type-check, Biome, and Clippy"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-mise exec -- bun build src/static/js/dashboard.ts --outfile "$tmp/dashboard.bundle.js" --target=browser --format=iife --minify
-mise exec -- bun build src/static/js/settings.ts --outfile "$tmp/settings.bundle.js" --target=browser --format=iife --minify
-mise exec -- bun build src/static/css/dashboard.css --outfile "$tmp/dashboard.bundle.css" --target=browser --minify
-mise exec -- bun build src/static/css/settings.css --outfile "$tmp/settings.bundle.css" --target=browser --minify
-for name in dashboard settings; do
-  for ext in js css; do
-    if ! cmp -s "src/static/$name.bundle.$ext" "$tmp/$name.bundle.$ext"; then
-      echo "$name bundle.$ext is stale; run mise run frontend" >&2
-      exit 1
-    fi
-  done
+OUT_DIR="$tmp" mise run frontend >/dev/null
+for file in dashboard.bundle.js settings.bundle.js dashboard.bundle.css settings.bundle.css; do
+  cmp -s "src/static/$file" "$tmp/$file" || { echo "$file is stale; run mise run frontend" >&2; exit 1; }
 done
+bun check
+biome check
+cargo clippy --locked --all-targets -- -D warnings
 """
 
-[tasks.browser-test]
-description = "Run the Bun.WebView browser smoke test against a fixture state"
-run = [
-  "cargo build",
-  "bun run tests/browser-smoke.js",
-]
-
-[tasks.typecheck]
-description = "Type-check frontend TypeScript"
-run = "mise exec -- bun check"
-
-[tasks.lint]
-description = "Run all linters"
-run = [
-  "mise run frontend-check",
-  "mise run typecheck",
-  "biome check",
-  "cargo clippy --locked -- -D warnings",
-]
-
 [tasks.test]
-description = "Run tests"
+description = "Run unit tests"
 run = "cargo test --locked"
 
-[tasks.build]
-description = "Build debug binary"
-run = "cargo build"
-
-[tasks.build-release]
-description = "Build optimized release binary with system TLS (OpenSSL on Linux)"
-run = "cargo build --release"
-
-[tasks.build-release-vendored]
-description = "Build self-contained release binary with vendored OpenSSL"
-run = "cargo build --release --locked --features vendored-tls"
+[tasks.browser-test]
+description = "Bun.WebView smoke and accessibility test against fixture state; needs Chrome"
+run = ["cargo build", "bun run tests/browser-smoke.js"]
 
 [tasks.docker]
-description = "Build and run with Docker Compose"
-run = "docker compose up -d --build"
+description = "Pull the newest base images, build, and start with Docker Compose"
+run = "docker compose pull --ignore-buildable && docker compose build --pull && docker compose up -d"
 
 [tasks.release]
-description = "Tag and create GitHub release from Cargo.toml version"
+description = "Tag and publish a GitHub release for the Cargo.toml version"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail

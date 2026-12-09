@@ -521,8 +521,7 @@ a.source-name:hover {
 	transition: opacity 0.15s ease;
 }
 
-/* @starting-style sets initial opacity for browsers that support it (Chrome/Edge).
-   The .tab-content { opacity: 0 } fallback above handles Firefox/Safari. */
+/* Browsers without @starting-style use the .tab-content opacity fallback above. */
 @starting-style {
 	.tab-content.active {
 		opacity: 0;

@@ -99,7 +99,6 @@ export function attrValue(value: unknown): string {
 		: text.replace(/["\\]/g, "\\$&");
 }
 
-// A numeric `data-*` attribute; 0 when missing or not a number.
 export function datasetInt(
 	element: HTMLElement | null | undefined,
 	name: string,

@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Arc;
-
-use chrono::{DateTime, Utc};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwap;
 use bytes::Bytes;
@@ -21,16 +20,23 @@ pub struct DataSnapshot {
     pub hn_pages: HnPages,
     pub gh_trending: GhTrending,
     pub reddit_feed: RedditFeed,
-    /// When each provider last published. `UNIX_EPOCH` means never.
-    pub hn_fetched: DateTime<Utc>,
-    pub gh_fetched: DateTime<Utc>,
-    pub reddit_fetched: DateTime<Utc>,
+    /// When each provider last published, in Unix seconds. 0 means never.
+    pub hn_fetched: i64,
+    pub gh_fetched: i64,
+    pub reddit_fetched: i64,
     /// When GitHub last fetched every period, not only the frequent ones.
-    pub gh_full_fetched: DateTime<Utc>,
+    pub gh_full_fetched: i64,
     /// The newest provider time; versions the shell.
-    pub last_fetched: DateTime<Utc>,
+    pub last_fetched: i64,
     /// When each list (fragment key) last updated; see `list_age`.
-    pub list_fetched: HashMap<String, DateTime<Utc>>,
+    pub list_fetched: HashMap<String, i64>,
+}
+
+/// Current time in Unix seconds.
+pub fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
 }
 
 impl DataSnapshot {
@@ -39,11 +45,11 @@ impl DataSnapshot {
             hn_pages: HnPages::new(),
             gh_trending: GhTrending::new(),
             reddit_feed: RedditFeed::new(),
-            hn_fetched: DateTime::UNIX_EPOCH,
-            gh_fetched: DateTime::UNIX_EPOCH,
-            reddit_fetched: DateTime::UNIX_EPOCH,
-            gh_full_fetched: DateTime::UNIX_EPOCH,
-            last_fetched: DateTime::UNIX_EPOCH,
+            hn_fetched: 0,
+            gh_fetched: 0,
+            reddit_fetched: 0,
+            gh_full_fetched: 0,
+            last_fetched: 0,
             list_fetched: HashMap::new(),
         }
     }
@@ -70,7 +76,7 @@ impl Provider {
         }
     }
 
-    pub fn fetched(self, data: &DataSnapshot) -> DateTime<Utc> {
+    pub fn fetched(self, data: &DataSnapshot) -> i64 {
         match self {
             Provider::Hn => data.hn_fetched,
             Provider::Gh => data.gh_fetched,
@@ -79,7 +85,7 @@ impl Provider {
     }
 
     pub fn version(self, data: &DataSnapshot) -> i64 {
-        self.fetched(data).timestamp()
+        self.fetched(data)
     }
 
     fn index(self) -> usize {
@@ -99,7 +105,7 @@ impl Provider {
     }
 }
 
-/// Pre-rendered + compressed HTML. `Bytes` fields are cheap (refcount) clones on each request.
+/// Pre-rendered, compressed HTML. Cloning `Bytes` is a refcount bump.
 pub struct HtmlSnapshot {
     pub html: Bytes,
     pub gzip: Bytes,
@@ -114,13 +120,13 @@ impl HtmlSnapshot {
     pub fn from_data(data: &DataSnapshot, view: &View) -> Option<Self> {
         let view = view.clone().normalized();
         let html = render::render_page(data, &view);
-        let version = data.last_fetched.timestamp();
-        let time_bucket = Utc::now().timestamp() / config::HTML_REFRESH_SECS as i64;
+        let version = data.last_fetched;
+        let time_bucket = unix_now() / config::HTML_REFRESH_SECS as i64;
         let etag = weak_etag(version, &view, time_bucket);
         Self::encode(html, config::HTML_REFRESH_SECS, false, version, etag)
     }
 
-    /// Loading page: short 3s TTL + Refresh header for auto-reload until data arrives.
+    /// Loading page: short TTL and a Refresh header until data arrives.
     pub fn loading() -> Self {
         let html = render::render_loading_page();
         let etag = compute_etag(html.as_bytes());
@@ -162,9 +168,9 @@ pub struct Fragment {
 /// provider's version; a provider's publish rebuilds only its own fragments.
 pub struct FragmentSnapshot {
     pub fragments: HashMap<String, Arc<Fragment>>,
-    /// Per-provider versions of these fragments, indexed like `Provider::ALL`.
-    /// `/api/version` reports these rather than the data snapshot's, so a
-    /// client never asks for a version whose fragments are not stored yet.
+    /// Per-provider versions, indexed like `Provider::ALL`. `/api/version`
+    /// reports these, not the snapshot's, so a client never asks for a version
+    /// whose fragments are not stored yet.
     versions: [i64; 3],
 }
 
@@ -180,10 +186,9 @@ impl FragmentSnapshot {
         }
     }
 
-    /// Re-renders every provider whose version moved since `previous` and
-    /// reuses the rest. Comparing versions, rather than naming the provider
-    /// that published, also catches up a provider whose own rebuild was
-    /// superseded by another provider's publish.
+    /// Re-renders each provider whose version moved since `previous` and
+    /// reuses the rest. Comparing versions also catches up a provider whose
+    /// rebuild was superseded by another provider's publish.
     pub fn update(previous: &FragmentSnapshot, data: &DataSnapshot) -> Self {
         let stale: Vec<Provider> = Provider::ALL
             .into_iter()
@@ -299,8 +304,7 @@ fn insert_fragment(
     );
 }
 
-/// A private fragment encoded for exactly one response negotiation. Unlike a
-/// shared `Fragment`, this does not compress both gzip and zstd up front.
+/// A private fragment, compressed only for the negotiated encoding.
 #[derive(Clone)]
 pub struct EncodedFragment {
     pub body: Bytes,
@@ -335,7 +339,7 @@ pub fn encode_custom_fragment(
     })
 }
 
-fn encode_parts(html: String) -> Option<(Bytes, Bytes, Bytes)> {
+pub fn encode_parts(html: String) -> Option<(Bytes, Bytes, Bytes)> {
     let gzip = compress_gzip(html.as_bytes())
         .map_err(|e| tracing::error!(error = %e, "gzip compression failed"))
         .ok()?;
@@ -345,8 +349,8 @@ fn encode_parts(html: String) -> Option<(Bytes, Bytes, Bytes)> {
     Some((Bytes::from(html), Bytes::from(gzip), Bytes::from(zstd)))
 }
 
-// List keys are lowercase, so a key built from config (`ClaudeAI`, `C++`),
-// a URL, or a provider's response names the same list.
+// Lowercase, so config (`ClaudeAI`, `C++`), URLs, and provider responses
+// name the same list.
 
 pub fn hn_key(page: &str) -> String {
     format!("hn:{page}").to_lowercase()
@@ -372,21 +376,20 @@ fn fnv1a(data: &[u8]) -> u64 {
     hash
 }
 
-/// FNV-1a hash — deterministic across restarts (unlike DefaultHasher).
+/// FNV-1a: stable across restarts, unlike DefaultHasher.
 pub(crate) fn compute_etag(data: &[u8]) -> String {
     format!("\"{:x}\"", fnv1a(data))
 }
 
-/// Weak validator: the relative-time text changes every minute, so the render
-/// bucket is part of the validator. Clients refresh times after load, but a
-/// no-JS client must still revalidate to receive the new shell.
+/// Weak validator that includes the render bucket: relative times change
+/// every minute, and a no-JS client must revalidate to get the new shell.
 fn weak_etag(version: i64, view: &View, time_bucket: i64) -> String {
     let key = format!("{}|{}|{}|{}", view.hn, view.period, view.lang, view.sub);
     format!("W/\"{version}-{time_bucket}-{:x}\"", fnv1a(key.as_bytes()))
 }
 
-/// Hashes the markup, not the list key: a restart keeps data versions, so a
-/// deploy that changes a template must still change the validator.
+/// Hashes the markup, not the key: data versions survive restarts, so a
+/// template change must still change the validator.
 fn fragment_etag(version: i64, html: &str) -> String {
     format!("\"{version}-{:x}\"", fnv1a(html.as_bytes()))
 }
@@ -401,7 +404,7 @@ fn compress_zstd(data: &[u8]) -> std::io::Result<Vec<u8>> {
     zstd::encode_all(data, config::ZSTD_LEVEL)
 }
 
-/// ArcSwap gives lock-free reads under concurrent requests (vs RwLock which blocks readers during writes).
+/// Lock-free reads; a writer never blocks readers.
 pub type SharedData = Arc<ArcSwap<DataSnapshot>>;
 pub type SharedHtml = Arc<ArcSwap<HtmlSnapshot>>;
 pub type SharedFragments = Arc<ArcSwap<FragmentSnapshot>>;
@@ -422,7 +425,7 @@ pub fn new_shared_data(restored: Option<DataSnapshot>) -> SharedData {
 /// loading page when nothing was restored or rendering fails.
 pub fn new_shared_html(data: &SharedData) -> SharedHtml {
     let snapshot = data.load_full();
-    let html = if snapshot.last_fetched.timestamp() > 0 {
+    let html = if snapshot.last_fetched > 0 {
         HtmlSnapshot::from_data(&snapshot, &View::default()).unwrap_or_else(|| {
             tracing::warn!("startup: rendering restored data failed, showing loading page");
             HtmlSnapshot::loading()
@@ -445,10 +448,10 @@ mod tests {
     use super::*;
 
     fn sample_snapshot() -> DataSnapshot {
-        sample_snapshot_at(Utc::now())
+        sample_snapshot_at(unix_now())
     }
 
-    fn sample_snapshot_at(now: DateTime<Utc>) -> DataSnapshot {
+    fn sample_snapshot_at(now: i64) -> DataSnapshot {
         DataSnapshot {
             hn_fetched: now,
             gh_fetched: now,
@@ -494,7 +497,7 @@ mod tests {
     fn rebuild_keeps_other_providers() {
         let data = sample_snapshot();
         let before = FragmentSnapshot::from_data(&data);
-        let later = data.hn_fetched + chrono::TimeDelta::seconds(600);
+        let later = data.hn_fetched + 600;
         let next = DataSnapshot {
             hn_fetched: later,
             last_fetched: later,
@@ -506,7 +509,7 @@ mod tests {
         for (key, fragment) in &after.fragments {
             let old = before.get(key).expect("same key");
             if key.starts_with("hn:") {
-                assert_eq!(fragment.version, later.timestamp(), "{key}");
+                assert_eq!(fragment.version, later, "{key}");
                 assert_ne!(fragment.etag, old.etag, "{key}");
             } else {
                 assert!(
@@ -520,13 +523,10 @@ mod tests {
     #[test]
     fn fragments_carry_their_provider_version() {
         let mut data = sample_snapshot();
-        data.gh_fetched = DateTime::from_timestamp(1_000, 0).unwrap();
+        data.gh_fetched = 1_000;
         let snapshot = FragmentSnapshot::from_data(&data);
         assert_eq!(snapshot.get("gh:daily:all").unwrap().version, 1_000);
-        assert_eq!(
-            snapshot.get("hn:top").unwrap().version,
-            data.hn_fetched.timestamp()
-        );
+        assert_eq!(snapshot.get("hn:top").unwrap().version, data.hn_fetched);
     }
 
     #[test]

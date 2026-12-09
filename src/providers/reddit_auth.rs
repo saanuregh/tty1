@@ -4,18 +4,18 @@
 
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use reqwest::RequestBuilder;
 use reqwest::header::{CONTENT_TYPE, USER_AGENT};
-use reqwest_middleware::RequestBuilder;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
 use super::{FetchError, error_chain};
+use crate::cache::unix_now;
 use crate::client::Client;
 use crate::config;
 
-/// One spoofed Android install. Kept for a token's whole lifetime: a real
-/// install does not change identity between requests.
+/// One spoofed Android install, kept for the token's lifetime as a real
+/// install would.
 #[derive(Clone)]
 pub struct Device {
     user_agent: String,
@@ -65,10 +65,9 @@ struct Token {
 }
 
 impl Token {
-    /// Renews `REDDIT_TOKEN_RENEW_MARGIN_SECS` before expiry, or at half-life
-    /// for a token shorter than twice the margin, so a short token is not
-    /// renewed on every request. Lifetime is clamped so `Instant` math cannot
-    /// overflow on a nonsense `expires_in`.
+    /// Renews a margin before expiry, or at half-life for a token shorter than
+    /// twice the margin so it is not renewed on every request. Lifetime is
+    /// clamped so `Instant` math cannot overflow on a nonsense `expires_in`.
     fn issued(access_token: String, expires_in: u64, now: Instant) -> Self {
         let lifetime = expires_in.min(config::REDDIT_TOKEN_MAX_LIFETIME_SECS);
         let margin = config::REDDIT_TOKEN_RENEW_MARGIN_SECS.min(lifetime / 2);
@@ -79,8 +78,8 @@ impl Token {
         }
     }
 
-    /// After a failed renewal, keep using this token and try again later
-    /// rather than on every request; never past expiry.
+    /// After a failed renewal, keep this token and retry later, not on every
+    /// request; never past expiry.
     fn postpone_renewal(&mut self, now: Instant) {
         let retry_at = now + Duration::from_secs(config::REDDIT_TOKEN_RENEW_RETRY_SECS);
         self.renew_at = retry_at.min(self.expires_at);
@@ -123,9 +122,7 @@ impl RedditSession {
             user_agent: self.device.user_agent.clone(),
             vendor_id: self.device.vendor_id.clone(),
             access_token: token.access_token.clone(),
-            expires_at_unix: Utc::now()
-                .timestamp()
-                .saturating_add(remaining.as_secs() as i64),
+            expires_at_unix: unix_now().saturating_add(remaining.as_secs() as i64),
         })
     }
 
@@ -133,9 +130,7 @@ impl RedditSession {
     /// starts a fresh identity instead of trusting a dead token.
     pub(crate) fn restore(persisted: PersistedRedditSession) -> Option<Self> {
         // Saturating: a hand-edited or corrupted extreme must not overflow.
-        let remaining = persisted
-            .expires_at_unix
-            .saturating_sub(Utc::now().timestamp());
+        let remaining = persisted.expires_at_unix.saturating_sub(unix_now());
         if remaining <= 0 {
             return None;
         }
@@ -153,10 +148,9 @@ impl RedditSession {
         })
     }
 
-    /// Requests a token when none is held or the current one is due for
-    /// renewal. A renewal comes from a new device, as a fresh install would;
-    /// if it fails while the current token is still valid, the current token
-    /// and device stay in use.
+    /// Requests a token when none is held or renewal is due. A renewal uses a
+    /// new device, like a fresh install; if it fails while the current token
+    /// is valid, the token and device stay.
     pub async fn ensure_token(&mut self, client: &Client) -> Result<(), FetchError> {
         let now = Instant::now();
         if !needs_renewal(self.token.as_ref(), now) {
@@ -194,7 +188,7 @@ impl RedditSession {
         }
     }
 
-    /// After a 401: the token is dead, and so is the identity it belonged to.
+    /// After a 401 the token and its identity are both dead.
     pub fn invalidate(&mut self) {
         self.token = None;
         self.device = Device::random();
@@ -315,7 +309,7 @@ mod tests {
             user_agent: "Reddit/Version 2024.22.1/Build 1/Android 14".into(),
             vendor_id: "vendor".into(),
             access_token: "token".into(),
-            expires_at_unix: chrono::Utc::now().timestamp() - 1,
+            expires_at_unix: unix_now() - 1,
         };
 
         assert!(RedditSession::restore(persisted).is_none());

@@ -1,11 +1,9 @@
 use std::sync::LazyLock;
 
-use sha2::{Digest, Sha256};
-
 use crate::render;
 
-/// Built once at startup: every inline script is an `include_str!` constant, so
-/// the hashes never change at runtime.
+/// Built once at startup: inline scripts are `include_str!` constants, so the
+/// hashes never change.
 pub static CSP_HEADER: LazyLock<String> = LazyLock::new(build_header);
 
 fn build_header() -> String {
@@ -41,8 +39,8 @@ fn build_header() -> String {
 }
 
 fn hash(value: &str) -> String {
-    let digest = Sha256::digest(value.as_bytes());
-    format!("'sha256-{}'", base64(digest.as_slice()))
+    let digest = openssl::sha::sha256(value.as_bytes());
+    format!("'sha256-{}'", base64(&digest))
 }
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

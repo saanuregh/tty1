@@ -8,12 +8,11 @@ use crate::config;
 use crate::providers::reddit::{RedditFeed, RedditFetch};
 use crate::providers::{FetchError, error_chain, github, reddit};
 
-/// Take fresh data where the fetch succeeded, keep the previous snapshot's value
-/// where it failed. An empty `Ok` is real data and is accepted: only an error
-/// falls back. The merged map holds exactly the keys of `fresh`, so a key
-/// removed from config drops its retained data.
+/// Fresh data where the fetch succeeded, the previous value where it errored.
+/// An empty `Ok` is real data. The result holds exactly the keys of `fresh`,
+/// so a key removed from config drops its data.
 ///
-/// Returns the merged map and the number of keys that came back fresh.
+/// Returns the merged map and the number of fresh keys.
 pub fn merge_keyed<K, V>(
     fresh: HashMap<K, Result<Vec<V>, FetchError>>,
     current: &HashMap<K, Vec<V>>,
@@ -82,9 +81,9 @@ pub fn merge_github(
     (merged, fresh_count)
 }
 
-/// `merge_keyed` over the fetched subreddits, then every configured subreddit
-/// this cycle skipped keeps its previous posts. Unconfigured keys drop. The
-/// "all" view is rebuilt last so it draws on retained data too.
+/// `merge_keyed`, plus previous posts for configured subreddits skipped this
+/// cycle. Unconfigured keys drop. The "all" view is rebuilt last so it uses
+/// retained data too.
 pub fn merge_reddit(
     fresh: RedditFetch,
     current: &RedditFeed,

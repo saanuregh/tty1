@@ -1,4 +1,4 @@
-//! On-disk cache of the last good snapshot and the Reddit session, so a restart
+//! Persists the last good snapshot and the Reddit session, so a restart
 //! serves real panels instead of the loading page.
 
 use std::collections::HashMap;
@@ -7,7 +7,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Sender};
 
-use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -31,8 +30,8 @@ const SESSION_FORMAT_VERSION: u32 = 1;
 struct FeedFile {
     version: u32,
     last_fetched: i64,
-    // Added without a version bump so an older binary still reads the file;
-    // a file written before these existed falls back to `last_fetched`.
+    // No version bump, so an older binary still reads the file; an older file
+    // without these falls back to `last_fetched`.
     #[serde(default)]
     hn_fetched: Option<i64>,
     #[serde(default)]
@@ -49,8 +48,8 @@ struct FeedFile {
     reddit_feed: HashMap<String, Vec<PersistedRedditPost>>,
 }
 
-/// GitHub's live key is `(period, language)`, which JSON cannot use as an
-/// object key, so each key becomes an entry.
+/// JSON object keys must be strings, so each `(period, language)` key becomes
+/// an entry.
 #[derive(Serialize, Deserialize)]
 struct GitHubPage {
     period: String,
@@ -90,9 +89,8 @@ impl StateStore {
         Self { dir, writer: None }
     }
 
-    /// Disk writes are serialized on a dedicated thread. A process killed
-    /// before the queue drains loses the newest snapshot, but the previous
-    /// atomically replaced file remains valid.
+    /// Disk writes run on a dedicated thread. A kill before the queue drains
+    /// loses the newest snapshot; the previous file stays valid.
     fn with_writer(dir: PathBuf) -> Self {
         let (writer, requests) = mpsc::channel();
         let writer_dir = dir.clone();
@@ -142,30 +140,17 @@ impl StateStore {
             return None;
         }
 
-        let Some(last_fetched) = DateTime::from_timestamp(file.last_fetched, 0) else {
-            tracing::warn!(
-                path = %path.display(),
-                value = file.last_fetched,
-                "state: ignoring feed with an invalid timestamp"
-            );
-            return None;
-        };
-        // An epoch timestamp means no cycle ever succeeded; there is nothing to show.
-        if last_fetched.timestamp() <= 0 {
+        let last_fetched = file.last_fetched;
+        // An epoch time means no cycle ever succeeded.
+        if last_fetched <= 0 {
             return None;
         }
 
         tracing::info!(
             path = %path.display(),
-            last_fetched = %last_fetched,
+            last_fetched,
             "state: restored feed"
         );
-        let provider_time = |value: Option<i64>, fallback: DateTime<Utc>| {
-            value
-                .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
-                .unwrap_or(fallback)
-        };
-
         let backfill = file.list_fetched.is_empty();
         let mut data = DataSnapshot {
             hn_pages: file
@@ -185,18 +170,14 @@ impl StateStore {
                     (subreddit, posts.into_iter().map(RedditPost::from).collect())
                 })
                 .collect(),
-            hn_fetched: provider_time(file.hn_fetched, last_fetched),
-            // `last_fetched` is the newest provider time, so it would make
-            // GitHub look fresh and delay its first cycle; fetch it now instead.
-            gh_fetched: provider_time(file.gh_fetched, DateTime::UNIX_EPOCH),
-            reddit_fetched: provider_time(file.reddit_fetched, last_fetched),
-            gh_full_fetched: provider_time(file.gh_full_fetched, DateTime::UNIX_EPOCH),
+            hn_fetched: file.hn_fetched.unwrap_or(last_fetched),
+            // `last_fetched` is the newest provider time; using it would make
+            // GitHub look fresh and delay its first cycle.
+            gh_fetched: file.gh_fetched.unwrap_or(0),
+            reddit_fetched: file.reddit_fetched.unwrap_or(last_fetched),
+            gh_full_fetched: file.gh_full_fetched.unwrap_or(0),
             last_fetched,
-            list_fetched: file
-                .list_fetched
-                .into_iter()
-                .filter_map(|(key, seconds)| Some((key, DateTime::from_timestamp(seconds, 0)?)))
-                .collect(),
+            list_fetched: file.list_fetched,
         };
         if backfill {
             list_age::backfill(&mut data);
@@ -205,7 +186,7 @@ impl StateStore {
     }
 
     pub fn save_feed(&self, data: &DataSnapshot) {
-        let last_fetched = data.last_fetched.timestamp();
+        let last_fetched = data.last_fetched;
         if last_fetched <= 0 {
             return;
         }
@@ -213,15 +194,11 @@ impl StateStore {
         let file = FeedFile {
             version: FEED_FORMAT_VERSION,
             last_fetched,
-            hn_fetched: Some(data.hn_fetched.timestamp()),
-            gh_fetched: Some(data.gh_fetched.timestamp()),
-            reddit_fetched: Some(data.reddit_fetched.timestamp()),
-            gh_full_fetched: Some(data.gh_full_fetched.timestamp()),
-            list_fetched: data
-                .list_fetched
-                .iter()
-                .map(|(key, time)| (key.clone(), time.timestamp()))
-                .collect(),
+            hn_fetched: Some(data.hn_fetched),
+            gh_fetched: Some(data.gh_fetched),
+            reddit_fetched: Some(data.reddit_fetched),
+            gh_full_fetched: Some(data.gh_full_fetched),
+            list_fetched: data.list_fetched.clone(),
             hn_pages: data
                 .hn_pages
                 .iter()
@@ -384,10 +361,9 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     write_atomic(path, &bytes)
 }
 
-/// Same-directory temp file, fsync, then rename. `rename(2)` replaces the
-/// destination atomically, so a kill leaves either the old or the new complete
-/// file. The directory is not fsynced: power loss can only lose the newest
-/// save, never corrupt one.
+/// Same-directory temp file, fsync, then rename. `rename(2)` is atomic, so a
+/// kill leaves the old or the new complete file. The directory is not fsynced:
+/// power loss can lose the newest save but never corrupt one.
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir)?;
@@ -400,8 +376,8 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn write_tmp(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    // A temp file left by a crash could be a symlink or carry a looser mode;
-    // removing it makes create_new produce a fresh 0600 file.
+    // A crash leftover could be a symlink or have a looser mode; removing it
+    // lets create_new make a fresh 0600 file.
     let _ = fs::remove_file(path);
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -426,12 +402,12 @@ fn tmp_path(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cache::unix_now;
     use crate::providers::github::GhTrending;
     use crate::providers::hackernews::HnPages;
     use crate::providers::hackernews::test_story;
     use crate::providers::reddit::RedditFeed;
     use crate::providers::reddit::test_post;
-    use chrono::{TimeZone, Utc};
     use std::fs;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -465,15 +441,12 @@ mod tests {
                 ("rust".to_string(), vec![test_post("rust", 10)]),
                 ("all".to_string(), vec![test_post("rust", 10)]),
             ]),
-            hn_fetched: Utc.timestamp_opt(1_699_999_000, 0).single().unwrap(),
-            gh_fetched: Utc.timestamp_opt(1_699_990_000, 0).single().unwrap(),
-            reddit_fetched: Utc.timestamp_opt(1_700_000_000, 0).single().unwrap(),
-            gh_full_fetched: Utc.timestamp_opt(1_699_900_000, 0).single().unwrap(),
-            last_fetched: Utc.timestamp_opt(1_700_000_000, 0).single().unwrap(),
-            list_fetched: HashMap::from([(
-                "reddit:rust".to_string(),
-                Utc.timestamp_opt(1_699_000_000, 0).single().unwrap(),
-            )]),
+            hn_fetched: 1_699_999_000,
+            gh_fetched: 1_699_990_000,
+            reddit_fetched: 1_700_000_000,
+            gh_full_fetched: 1_699_900_000,
+            last_fetched: 1_700_000_000,
+            list_fetched: HashMap::from([("reddit:rust".to_string(), 1_699_000_000)]),
         }
     }
 
@@ -506,12 +479,12 @@ mod tests {
         let restored = StateStore::new(dir.clone())
             .load_feed()
             .expect("old feed loads");
-        assert_eq!(restored.hn_fetched.timestamp(), 1_700_000_000);
-        assert_eq!(restored.gh_fetched.timestamp(), 0);
-        assert_eq!(restored.reddit_fetched.timestamp(), 1_700_000_000);
-        assert_eq!(restored.gh_full_fetched.timestamp(), 0);
+        assert_eq!(restored.hn_fetched, 1_700_000_000);
+        assert_eq!(restored.gh_fetched, 0);
+        assert_eq!(restored.reddit_fetched, 1_700_000_000);
+        assert_eq!(restored.gh_full_fetched, 0);
         // Per-list times come from the provider times; GitHub has none yet.
-        assert_eq!(restored.list_fetched["hn:top"].timestamp(), 1_700_000_000);
+        assert_eq!(restored.list_fetched["hn:top"], 1_700_000_000);
         assert!(!restored.list_fetched.contains_key("gh:daily:all"));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -569,20 +542,6 @@ mod tests {
     }
 
     #[test]
-    fn invalid_timestamp_is_ignored() {
-        let dir = temp_dir("timestamp");
-        let store = StateStore::new(dir.clone());
-        fs::write(
-            store.path(FEED_FILE),
-            r#"{"version":1,"last_fetched":9223372036854775807,"hn_pages":{},"gh_trending":[],"reddit_feed":{}}"#,
-        )
-        .unwrap();
-
-        assert!(store.load_feed().is_none());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn corrupt_file_is_ignored() {
         let dir = temp_dir("corrupt");
         let store = StateStore::new(dir.clone());
@@ -597,7 +556,7 @@ mod tests {
         let dir = temp_dir("empty");
         let store = StateStore::new(dir.clone());
         let mut data = sample_data();
-        data.last_fetched = DateTime::UNIX_EPOCH;
+        data.last_fetched = 0;
 
         store.save_feed(&data);
 
@@ -612,11 +571,11 @@ mod tests {
         let mut data = sample_data();
         store.save_feed(&data);
 
-        data.last_fetched = Utc.timestamp_opt(1_700_000_100, 0).single().unwrap();
+        data.last_fetched = 1_700_000_100;
         store.save_feed(&data);
 
         let restored = store.load_feed().expect("feed restored");
-        assert_eq!(restored.last_fetched.timestamp(), 1_700_000_100);
+        assert_eq!(restored.last_fetched, 1_700_000_100);
         assert!(!store.path("feed.json.tmp").exists());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -629,7 +588,7 @@ mod tests {
             user_agent: "Reddit/Version 2024.22.1/Build 1/Android 14".into(),
             vendor_id: "vendor".into(),
             access_token: "token".into(),
-            expires_at_unix: Utc::now().timestamp() + 3600,
+            expires_at_unix: unix_now() + 3600,
         };
 
         store.write_session(&session).unwrap();
@@ -650,7 +609,7 @@ mod tests {
             user_agent: "Reddit/Version 2024.22.1/Build 1/Android 14".into(),
             vendor_id: "vendor".into(),
             access_token: "token".into(),
-            expires_at_unix: Utc::now().timestamp() + 3600,
+            expires_at_unix: unix_now() + 3600,
         };
         store.write_session(&session).unwrap();
         assert!(store.path(SESSION_FILE).exists());
