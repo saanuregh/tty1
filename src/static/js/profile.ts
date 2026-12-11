@@ -68,12 +68,15 @@ function parseUrlProfile(): Profile {
 		if (values.length) profile.langs = values;
 	}
 
+	const page = params.get("hn");
+	if (page && document.getElementById(`hn-page-${page}`))
+		profile["hn-select"] = page;
+
 	const singles = [
-		["hn", ".hn-select", "hn-select"],
 		["lang", ".lang-select", "lang-select"],
 		["sub", ".subreddit-select", "subreddit-select"],
 	] as const satisfies ReadonlyArray<
-		readonly [string, string, "hn-select" | "lang-select" | "subreddit-select"]
+		readonly [string, string, "lang-select" | "subreddit-select"]
 	>;
 	for (const [param, selector, key] of singles) {
 		const value = params.get(param);
@@ -98,10 +101,11 @@ export function applyProfile(): void {
 	const profile = load();
 	const { panels, subs, langs, order } = profile;
 
-	const pageSelect = $<HTMLSelectElement>(".hn-select");
 	const storedPage = profile["hn-select"];
-	if (pageSelect && storedPage && hasSelectOption(pageSelect, storedPage))
-		pageSelect.value = storedPage;
+	const pageRadio = storedPage
+		? document.getElementById(`hn-page-${storedPage}`)
+		: null;
+	if (pageRadio instanceof HTMLInputElement) pageRadio.checked = true;
 	const githubRadio = profile.gh ? document.getElementById(profile.gh) : null;
 	if (githubRadio instanceof HTMLInputElement) githubRadio.checked = true;
 	else {

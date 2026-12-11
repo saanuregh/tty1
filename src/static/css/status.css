@@ -1,0 +1,212 @@
+/* Status line: key hints at the left; offline, data ages, and settings at
+   the right. */
+
+.last-updated {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+	padding: 6px 16px;
+	border-top: 1px solid var(--border-panel);
+	font-size: 11px;
+	color: var(--text-meta);
+	letter-spacing: 0.02em;
+}
+
+.last-updated .sep {
+	color: var(--sep-color);
+}
+
+.hints {
+	display: flex;
+	gap: 6px;
+	margin-right: auto;
+	white-space: nowrap;
+}
+
+.hints kbd {
+	font: inherit;
+	color: var(--text-secondary);
+}
+
+.offline-text {
+	color: var(--offline);
+}
+
+.offline-text::after {
+	content: " \00b7";
+	color: var(--sep-color);
+}
+
+.provider-age {
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	cursor: default;
+}
+
+.settings-link {
+	color: var(--text-meta);
+	text-decoration: none;
+}
+
+.settings-link:hover {
+	color: var(--text-primary);
+}
+
+@keyframes refresh-pulse {
+	0% {
+		opacity: 1;
+	}
+	30% {
+		opacity: 0.3;
+	}
+	100% {
+		opacity: 1;
+	}
+}
+
+.provider-age time.refreshed {
+	animation: refresh-pulse 0.6s ease-out;
+}
+
+/* Phone: a bottom bar with the swipe dots in the middle, offline at the
+   left, and settings at the right. */
+
+.swipe-dots {
+	display: none;
+}
+
+.swipe-dot.dot-hidden {
+	display: none;
+}
+
+.swipe-dot {
+	width: 44px;
+	height: 44px;
+	border-radius: 50%;
+	border: none;
+	background: transparent;
+	padding: 0;
+	cursor: pointer;
+	position: relative;
+}
+
+.swipe-dot::after {
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--text-muted);
+	transition:
+		background-color 0.2s ease,
+		transform 0.2s ease;
+}
+
+.swipe-dot.active::after {
+	background: var(--accent);
+	transform: translate(-50%, -50%) scale(1.25);
+}
+
+@media (max-width: 899px) {
+	body {
+		padding-bottom: 44px;
+	}
+	.swipe-dots {
+		display: flex;
+		position: fixed;
+		bottom: 0;
+		left: 0;
+		right: 0;
+		height: 44px;
+		align-items: center;
+		justify-content: center;
+		gap: 12px;
+		z-index: 50;
+		background: var(--bg-body);
+		border-top: 1px solid var(--border-panel);
+	}
+	/* Above the dots but click-through, so only its words take taps. */
+	.last-updated {
+		position: fixed;
+		bottom: 0;
+		left: 0;
+		right: 0;
+		z-index: 60;
+		height: 44px;
+		padding: 0 16px;
+		border-top: none;
+		pointer-events: none;
+	}
+	.last-updated > * {
+		pointer-events: auto;
+	}
+	.hints,
+	.last-updated-label,
+	.last-updated .sep,
+	.provider-age,
+	.offline-text::after {
+		display: none;
+	}
+	.offline-text {
+		margin-right: auto;
+	}
+}
+
+/* First load, before any data. */
+
+.loading {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	flex: 1;
+	gap: 20px;
+	color: var(--text-counter);
+	font-size: 14px;
+}
+
+.loading-spinner {
+	width: 24px;
+	height: 24px;
+	border: 2px solid var(--border-panel);
+	border-top-color: var(--text-meta);
+	border-radius: 50%;
+	animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.loading-text {
+	color: var(--text-meta);
+	font-size: 13px;
+	letter-spacing: 0.05em;
+}
+
+.loading-sources {
+	display: flex;
+	gap: 8px;
+	font-size: 11px;
+	color: var(--text-meta);
+}
+
+.loading-sep {
+	color: var(--loading-sep);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.swipe-dot::after {
+		transition: none !important;
+	}
+	.loading-spinner,
+	.provider-age time.refreshed {
+		animation: none;
+	}
+}

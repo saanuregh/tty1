@@ -40,6 +40,12 @@ pub struct HnStory {
     pub domain: Option<String>,
 }
 
+impl HnStory {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+}
+
 /// Persisted mirror of `HnStory`, whose deserializer skips the derived
 /// `hn_url` and `domain` and whose `id` is private. Copying field by field
 /// makes a new field a compile error, not a silent loss on restore.

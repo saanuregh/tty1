@@ -1,6 +1,6 @@
 // Bump VERSION only to force-clear every cache. Stale-while-revalidate
 // delivers ordinary changes on the next load.
-const VERSION = "v8";
+const VERSION = "v10";
 const CACHE_NAME = `tty1-${VERSION}`;
 
 // "/" is absent on purpose: install may run during a cold start, and

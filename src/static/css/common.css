@@ -7,11 +7,12 @@
 }
 
 :root {
+	color-scheme: dark;
 	--bg-body: #0a0a0a;
 	--bg-panel: #111;
-	--bg-hover: #161616;
-	--border-panel: #1a1a1a;
-	--border-item: #141414;
+	--bg-hover: #141414;
+	--bg-focus: #191919;
+	--border-panel: #2a2a2a;
 	--border-input: #2a2a2a;
 	--text-primary: #e0e0e0;
 	--text-heading: #d4d4d4;
@@ -20,26 +21,26 @@
 	--text-muted: #888;
 	--text-counter: #888;
 	--text-visited: #888;
-	--text-domain: #888;
-	--sep-color: #555;
+	--sep-color: #666;
 	--loading-sep: #222;
+	/* Source colours. Each pane takes its own as --accent (panels.css). */
 	--accent-hn: #ff6600;
 	--accent-gh: #58a6ff;
 	--accent-reddit: #ff4500;
 	--offline: #ff5c5c;
 	--scrollbar-thumb: #2a2a2a;
-	--scrollbar-hover: #3a3a3a;
 	--font-mono:
 		"JetBrains Mono", "Fira Code", "SF Mono", "Cascadia Code", "Consolas",
 		monospace;
 }
 
 html[data-theme="light"] {
+	color-scheme: light;
 	--bg-body: #f5f5f5;
 	--bg-panel: #fff;
-	--bg-hover: #f0f0f0;
-	--border-panel: #e0e0e0;
-	--border-item: #eee;
+	--bg-hover: #eeeeee;
+	--bg-focus: #e9e9e9;
+	--border-panel: #d6d6d6;
 	--border-input: #ccc;
 	--text-primary: #1a1a1a;
 	--text-heading: #111;
@@ -48,15 +49,13 @@ html[data-theme="light"] {
 	--text-muted: #5f5f5f;
 	--text-counter: #5f5f5f;
 	--text-visited: #5f5f5f;
-	--text-domain: #5f5f5f;
 	--accent-hn: #a83a00;
-	--accent-gh: #0969da;
+	--accent-gh: #0757b8;
 	--accent-reddit: #b33a00;
 	--offline: #c62828;
-	--sep-color: #bbb;
+	--sep-color: #999;
 	--loading-sep: #ddd;
 	--scrollbar-thumb: #ccc;
-	--scrollbar-hover: #bbb;
 }
 
 .visually-hidden {
@@ -102,56 +101,4 @@ body {
 .skip-link:focus {
 	left: 16px;
 	top: 8px;
-}
-
-/* Desktop: in the page margin above the panels. */
-.offline-indicator {
-	position: fixed;
-	top: 4px;
-	right: 24px;
-	z-index: 100;
-	width: 16px;
-	height: 16px;
-	color: var(--offline);
-	transition: opacity 0.3s ease;
-}
-
-.offline-indicator svg {
-	display: block;
-	width: 100%;
-	height: 100%;
-}
-
-.offline-indicator.is-hidden {
-	opacity: 0;
-	visibility: hidden;
-}
-
-/* Mobile: at the left of the swipe-dot row, the only free fixed spot. */
-@media (max-width: 899px) {
-	.offline-indicator {
-		top: auto;
-		right: auto;
-		bottom: 26px;
-		left: 16px;
-		/* A ring rather than padding keeps the icon box small while giving it a
-		   backdrop over list text. */
-		border-radius: 50%;
-		background: var(--bg-panel);
-		box-shadow:
-			0 0 0 6px var(--bg-panel),
-			0 0 0 7px var(--border-panel);
-	}
-}
-
-body.is-offline {
-	opacity: 0.85;
-	transition: opacity 0.3s ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.offline-indicator,
-	body.is-offline {
-		transition: none;
-	}
 }

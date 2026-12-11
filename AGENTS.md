@@ -8,9 +8,8 @@ User-facing overview, env vars, and API: [README.md](README.md).
 cargo run                  # dev server on :3000
 cargo test                 # unit tests
 cargo test -- --ignored    # live HTTP tests
-mise run frontend          # rebuild src/static/*.bundle.{js,css}
 mise run fmt-check         # pre-commit (hk) runs this
-mise run lint              # pre-commit (hk) runs this: bundles current, bun check, biome, clippy
+mise run lint              # pre-commit (hk) runs this: Docker Bun version, bun check, biome, clippy
 mise run browser-test      # Bun.WebView smoke + axe test; needs Chrome
 cargo build --release --features vendored-tls  # static OpenSSL, used by Docker
 ```
@@ -26,10 +25,10 @@ Biome config must stay `biome.jsonc`; Biome reads `biome.json` as strict JSON.
 - `src/worker.rs`: one scrape loop per provider plus a 1-minute shell refresher.
 - `src/merge.rs`, `src/list_age.rs`, `src/state.rs`: per-key merge, per-list stale times, persisted state.
 - `src/providers/`: HN, GitHub, Reddit (+ `reddit_auth.rs`) clients. `src/client.rs`: HTTP clients.
-- `src/render/`: Maud templates for dashboard, settings, shell.
-- `src/static/js/*.ts`, `src/static/css/`: frontend source, bundled by Bun into committed `*.bundle.*`.
+- `src/render/`: Maud templates for the dashboard page (`dashboard.rs`), its rows and fragments (`items.rs`), settings, shell.
+- `src/static/js/*.ts`, `src/static/css/*.css` (entries `dashboard.ts`/`.css` and `settings.ts`/`.css` import the rest): frontend source. `build.rs` bundles it with Bun into `OUT_DIR` whenever `src/static/` changes (Bun from `BUN`, else `PATH`; Cargo does not notice a `PATH` change).
 - `src/static/sw.js`: service worker. `src/csp.rs`: CSP hashes of the inline bundles.
-- `tests/browser-smoke.js` + `tests/fixtures/state/feed.json`: browser test.
+- `tests/browser-smoke.js` + `tests/fixtures/state/feed.json`: browser test; it starts the server and runs the checks in `tests/browser/` (one module per area, helpers in `webview.js`).
 
 ## Rules that are easy to break
 
@@ -41,7 +40,7 @@ Biome config must stay `biome.jsonc`; Biome reads `biome.json` as strict JSON.
 - **Proxy is Reddit-only.** The direct client calls `.no_proxy()`; only `REDDIT_PROXY` is read.
 - **TLS must be OpenSSL.** Reddit and GitHub block rustls fingerprints. The direct client sends Chrome headers; the Reddit client does not.
 - **Service worker** handles `/` only for `navigate` requests, so the `/api/version` poll is never served from cache.
-- **No inline styles or unhashed scripts.** CSP hashes each inline bundle; regenerate bundles after any frontend change.
+- **No inline styles or unhashed scripts.** CSP hashes each inline bundle at startup.
 
 ## Conventions
 
@@ -51,4 +50,4 @@ Biome config must stay `biome.jsonc`; Biome reads `biome.json` as strict JSON.
 ## Common tasks
 
 - Add a subreddit, GitHub language, or HN page: append to `REDDIT_SUBREDDITS`, `GITHUB_LANGUAGES`, or `HN_PAGES` in `config.rs`. Keys and UI follow.
-- Add a provider: follow an existing one through `providers/`, `DataSnapshot` and `Provider` in `cache.rs`, `state.rs`, `worker.rs` (merge + `list_age::stamp` + `stale_after`), fragment renderer and `/f/` route, the dashboard panel, and `PROVIDERS` in `fragments.ts`.
+- Add a provider: follow an existing one through `providers/`, `DataSnapshot` and `Provider` in `cache.rs`, `state.rs`, `worker.rs` (merge + `list_age::stamp` + `stale_after`), fragment renderer and `/f/` route, the dashboard panel, `PROVIDERS` in `fragments.ts`, and `LISTS` and `listKey` in `seen.ts`.

@@ -8,7 +8,6 @@ import {
 	setDataVersion,
 	tellSwVersions,
 } from "./fragments.ts";
-import { resetFocus } from "./keyboard.ts";
 
 const POLL_INTERVAL_MS = 60000;
 const POLL_THROTTLE_MS = 5000;
@@ -48,8 +47,6 @@ export async function pollVersion(): Promise<void> {
 }
 
 function refreshData(changed: Provider[]): void {
-	// The focused item's list may be refetched.
-	resetFocus();
 	applyFilters();
 	refreshTimes();
 	for (const provider of changed) {
@@ -61,13 +58,10 @@ function refreshData(changed: Provider[]): void {
 	}
 }
 
-const banner = $(".offline-indicator");
+const offlineText = $(".offline-text");
 
 function setOffline(offline: boolean): void {
-	if (!banner) return;
-	banner.classList.toggle("is-hidden", !offline);
-	banner.setAttribute("aria-hidden", String(!offline));
-	document.body.classList.toggle("is-offline", offline);
+	if (offlineText) offlineText.hidden = !offline;
 }
 
 export function initPolling(): void {

@@ -1,5 +1,9 @@
+/* Settings: one row per setting (label left, control right), the dashboard's
+   bracket marks for choices, and check marks for lists. */
+
 .settings {
-	max-width: 900px;
+	width: 100%;
+	max-width: 980px;
 	margin: 0 auto;
 	padding: 24px;
 }
@@ -37,7 +41,7 @@ html:not(.js) .settings-grid {
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	margin-bottom: 32px;
+	margin-bottom: 12px;
 }
 
 .settings-header a {
@@ -60,24 +64,45 @@ html:not(.js) .settings-grid {
 	margin-bottom: 24px;
 }
 
+.settings-col .settings-section {
+	display: grid;
+	grid-template-columns: 132px minmax(0, 1fr);
+	column-gap: 24px;
+	align-items: start;
+	margin-bottom: 0;
+	padding: 14px 0;
+	border-top: 1px solid var(--border-panel);
+}
+
 .settings-label {
 	display: block;
 	font-size: 12px;
+	line-height: 30px;
 	color: var(--text-meta);
-	letter-spacing: 0.05em;
+	letter-spacing: 0.02em;
+}
+
+.settings-aside .settings-label {
+	line-height: inherit;
 	margin-bottom: 8px;
 }
 
-/* Shared button base */
+.setting-hint {
+	grid-column: 2;
+	margin-top: 6px;
+	font-size: 11px;
+	color: var(--text-meta);
+}
+
+/* Buttons */
+
 .theme-btn,
-.hn-btn,
-.period-btn,
 .panel-toggle,
 .reset-btn,
 .share-btn {
-	background: var(--bg-body);
+	background: none;
 	color: var(--text-secondary);
-	border: 1px solid var(--border-input);
+	border: 1px solid var(--border-panel);
 	border-radius: 4px;
 	padding: 6px 16px;
 	font-family: inherit;
@@ -89,8 +114,6 @@ html:not(.js) .settings-grid {
 }
 
 .theme-btn:hover,
-.hn-btn:hover,
-.period-btn:hover,
 .panel-toggle:hover,
 .reset-btn:hover,
 .share-btn:hover {
@@ -98,17 +121,7 @@ html:not(.js) .settings-grid {
 	color: var(--text-primary);
 }
 
-.theme-btn.active,
-.hn-btn.active,
-.period-btn.active,
-.panel-toggle.active {
-	border-color: var(--text-secondary);
-	color: var(--text-primary);
-}
-
 .theme-btn:focus-visible,
-.hn-btn:focus-visible,
-.period-btn:focus-visible,
 .panel-toggle:focus-visible,
 .reset-btn:focus-visible,
 .share-btn:focus-visible {
@@ -116,61 +129,115 @@ html:not(.js) .settings-grid {
 	outline-offset: 1px;
 }
 
-.theme-buttons {
-	display: flex;
-	gap: 4px;
-}
-
 .reset-btn {
-	background: none;
+	grid-column: 2;
+	justify-self: start;
 }
 
 .share-btn {
 	white-space: nowrap;
 }
 
-/* Panel toggles */
-.panel-toggles {
+/* Theme: bracketed words, as the dashboard's filters. Every option reserves
+   its brackets, so a switch never moves the others. */
+.theme-buttons {
 	display: flex;
 	gap: 4px;
+	margin-left: -2px;
 }
 
-.panel-toggle {
+.theme-btn,
+.theme-btn:hover {
+	border-color: transparent;
+	padding: 6px 2px;
+	color: var(--text-meta);
+}
+
+.theme-btn:hover,
+.theme-btn.active {
+	color: var(--text-primary);
+}
+
+/* The second `content` gives screen readers no text; browsers without CSS
+   alt text keep the first. */
+.theme-btn::before {
+	content: "[";
+	content: "[" / "";
+}
+
+.theme-btn::after {
+	content: "]";
+	content: "]" / "";
+}
+
+.theme-btn::before,
+.theme-btn::after {
+	color: var(--text-secondary);
+	visibility: hidden;
+}
+
+.theme-btn.active::before,
+.theme-btn.active::after {
+	visibility: visible;
+}
+
+/* Panel toggles: a check mark for on, dim for off, like the lists below. */
+.panel-toggles {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-left: -6px;
+}
+
+.panel-toggle,
+.panel-toggle:hover {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
+	border-color: transparent;
+	padding: 4px 6px;
+	color: var(--text-meta);
 	cursor: grab;
-	transition:
-		border-color 0.15s,
-		color 0.15s,
-		opacity 0.15s;
 }
 
-.panel-toggle svg {
-	width: 12px;
-	height: 12px;
-	fill: currentColor;
+.panel-toggle:hover {
+	background: var(--bg-hover);
 }
 
-.panel-toggle:not(.active),
+.panel-toggle::before {
+	content: "\2713";
+	content: "\2713" / "";
+	visibility: hidden;
+}
+
+.panel-toggle.active {
+	color: var(--text-primary);
+}
+
+.panel-toggle.active::before {
+	visibility: visible;
+}
+
 .panel-toggle.dragging {
 	opacity: 0.4;
 }
 
-/* Checkbox grid */
+/* Lists: aligned columns, a check mark for on, dim text for off. */
+
 .settings-label-row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	margin-bottom: 8px;
+	display: block;
 }
 
 .select-toggle {
+	display: block;
 	background: none;
 	border: none;
 	color: var(--text-meta);
 	font-family: inherit;
 	font-size: 11px;
+	line-height: 18px;
+	text-decoration: underline;
+	text-underline-offset: 3px;
 	cursor: pointer;
 	padding: 0;
 }
@@ -180,25 +247,25 @@ html:not(.js) .settings-grid {
 }
 
 .checkbox-grid {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px;
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(15ch, 1fr));
+	gap: 0 8px;
 }
 
 .checkbox-item {
 	display: inline-flex;
 	align-items: center;
-	padding: 4px 10px;
+	padding: 4px 6px;
 	font-size: 12px;
 	color: var(--text-meta);
-	border: 1px solid var(--border-input);
-	border-radius: 4px;
+	border-radius: 3px;
 	cursor: pointer;
 	position: relative;
-	transition:
-		border-color 0.15s,
-		color 0.15s,
-		opacity 0.15s;
+	transition: color 0.15s;
+}
+
+.checkbox-item:hover {
+	background: var(--bg-hover);
 }
 
 .checkbox-item:has(input:focus-visible) {
@@ -206,18 +273,20 @@ html:not(.js) .settings-grid {
 	outline-offset: 1px;
 }
 
-.checkbox-item:hover {
-	border-color: var(--text-muted);
-	color: var(--text-primary);
+.checkbox-item span::before {
+	content: "\2713";
+	content: "\2713" / "";
+	display: inline-block;
+	width: 2ch;
+	visibility: hidden;
 }
 
 .checkbox-item:has(input:checked) {
-	border-color: var(--text-secondary);
 	color: var(--text-primary);
 }
 
-.checkbox-item:not(:has(input:checked)) {
-	opacity: 0.4;
+.checkbox-item:has(input:checked) span::before {
+	visibility: visible;
 }
 
 .checkbox-item input[type="checkbox"] {
@@ -235,9 +304,10 @@ html:not(.js) .settings-grid {
 
 .share-url {
 	flex: 1;
-	background: var(--bg-body);
+	min-width: 0;
+	background: none;
 	color: var(--text-meta);
-	border: 1px solid var(--border-input);
+	border: 1px solid var(--border-panel);
 	border-radius: 4px;
 	padding: 6px 10px;
 	font-family: inherit;
@@ -286,6 +356,7 @@ html:not(.js) .settings-grid {
 	font-size: 11px;
 	color: var(--text-counter);
 }
+
 .github-link {
 	display: inline-flex;
 	align-items: center;
@@ -293,25 +364,41 @@ html:not(.js) .settings-grid {
 	color: var(--text-counter);
 	text-decoration: none;
 }
+
 .github-link:hover {
 	color: var(--text-meta);
 }
+
 .github-link svg {
 	width: 11px;
 	height: 11px;
 	fill: currentColor;
 }
 
-/* No-JS fallback — the grid is hidden by html:not(.js) above. */
+/* No-JS fallback: the grid is hidden by html:not(.js) above. */
 .noscript-msg {
 	color: var(--text-meta);
 	font-size: 13px;
 }
 
+@media (max-width: 699px) {
+	.settings-col .settings-section {
+		grid-template-columns: 1fr;
+		row-gap: 4px;
+	}
+	.setting-hint,
+	.reset-btn {
+		grid-column: 1;
+	}
+	.settings-label-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.theme-btn,
-	.hn-btn,
-	.period-btn,
 	.panel-toggle,
 	.reset-btn,
 	.share-btn,

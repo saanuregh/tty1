@@ -3,7 +3,7 @@ import {
 	datasetInt,
 	load,
 	refreshProviderAge,
-	refreshStaleBadges,
+	refreshStaleNotes,
 	refreshTimes,
 } from "./common.ts";
 
@@ -53,6 +53,15 @@ export function setVersionListener(listener: () => void): void {
 	onVersionChange = listener;
 }
 
+let onListSwap: (fresh: HTMLElement) => void = () => {};
+
+// Called after a fetched list replaces the one in the page.
+export function setListSwapListener(
+	listener: (fresh: HTMLElement) => void,
+): void {
+	onListSwap = listener;
+}
+
 function adoptServerVersion(
 	provider: Provider,
 	serverVersion: number,
@@ -71,8 +80,7 @@ function fragmentUrl(list: HTMLElement, version: number): string | null {
 	if (list.dataset.forPage !== undefined) {
 		base = `/f/hn/${encodeURIComponent(list.dataset.forPage)}`;
 	} else if (list.dataset.forLang !== undefined) {
-		const tab = list.closest<HTMLElement>(".tab-content");
-		const period = tab ? tab.id.replace("gh-", "") : "daily";
+		const period = listPeriod(list);
 		base = `/f/gh/${encodeURIComponent(period)}/${encodeURIComponent(list.dataset.forLang)}`;
 		if (list.dataset.forLang === "mine" && profile.langs?.length)
 			params.set("langs", profile.langs.join(","));
@@ -91,9 +99,15 @@ const listFetches = new WeakMap<HTMLElement, Promise<boolean>>();
 const FAILURE_RETRY_MS = [2000, 5000, 15000] as const;
 const failureRetryCounts = new WeakMap<HTMLElement, number>();
 
-// offsetParent is null for a list hidden by its own display or by an inactive
-// GitHub period tab.
-function isShown(list: HTMLElement): boolean {
+// A GitHub list's period, from the tab it sits in.
+export function listPeriod(list: HTMLElement): string {
+	const tab = list.closest<HTMLElement>(".tab-content");
+	return tab ? tab.id.replace("gh-", "") : "daily";
+}
+
+// offsetParent is null for a list hidden by its own display, an inactive
+// GitHub period tab, or a hidden panel.
+export function isShown(list: HTMLElement): boolean {
 	return list.isConnected && list.offsetParent !== null;
 }
 
@@ -189,9 +203,10 @@ export function ensureList(
 			const scrollTop = list.dataset.loaded === "true" ? list.scrollTop : 0;
 			list.replaceWith(fresh);
 			if (scrollTop) fresh.scrollTop = scrollTop;
+			onListSwap(fresh);
 			refreshTimes(fresh);
-			// Background prefetches stay hidden and cannot change a badge.
-			if (fresh.style.display !== "none") refreshStaleBadges();
+			// Background prefetches stay hidden and cannot change a note.
+			if (fresh.style.display !== "none") refreshStaleNotes();
 			return true;
 		} finally {
 			delete list.dataset.loading;

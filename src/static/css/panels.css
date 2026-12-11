@@ -1,0 +1,413 @@
+/* Layout: three flat panes. Each pane's outline draws a split line in the 1px
+   grid gap, so the lines follow any panel order and any number of visible
+   panels, and an empty grid cell shows the page, not a line-coloured block. */
+
+.dashboard {
+	display: grid;
+	grid-template-columns: 1fr;
+	grid-template-rows: 1fr 1fr;
+	width: 100%;
+	flex: 1;
+	overflow: hidden;
+	gap: 1px;
+}
+
+@media (min-width: 900px) {
+	.dashboard {
+		grid-template-columns: repeat(2, 1fr);
+		grid-template-rows: 1fr 1fr;
+	}
+	.reddit-panel {
+		grid-column: 1 / -1;
+	}
+}
+
+@media (min-width: 1200px) {
+	.dashboard {
+		grid-template-columns: repeat(3, 1fr);
+		grid-template-rows: 1fr;
+	}
+	.reddit-panel {
+		grid-column: auto;
+	}
+}
+
+@media (min-width: 900px) {
+	.dashboard[data-visible="1"] {
+		grid-template-columns: 1fr;
+		grid-template-rows: 1fr;
+	}
+	.dashboard[data-visible="2"] {
+		grid-template-columns: repeat(2, 1fr);
+		grid-template-rows: 1fr;
+	}
+	.dashboard[data-visible="1"] .reddit-panel,
+	.dashboard[data-visible="2"] .reddit-panel {
+		grid-column: auto;
+	}
+}
+
+/* Panel */
+
+.panel {
+	background: var(--bg-body);
+	outline: 1px solid var(--border-panel);
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	/* Contains the absolutely positioned radios; without it they escape the
+	   mobile swipe scroller and widen the layout viewport. */
+	position: relative;
+	/* The header yields by the pane's width, not the window's. */
+	container-type: inline-size;
+}
+
+/* Each pane, and its swipe dot, uses its source's colour. */
+.hn-panel,
+.dot-hn {
+	--accent: var(--accent-hn);
+}
+
+.gh-panel,
+.dot-gh {
+	--accent: var(--accent-gh);
+}
+
+.reddit-panel,
+.dot-reddit {
+	--accent: var(--accent-reddit);
+}
+
+.panel.panel-hidden {
+	display: none !important;
+}
+
+/* Header: icon, name, notes, then the filters at the right. */
+
+.panel-header {
+	--header-gap: 8px;
+	display: flex;
+	align-items: center;
+	gap: var(--header-gap);
+	height: 44px;
+	padding: 0 16px;
+	border-bottom: 1px solid var(--border-panel);
+}
+
+.panel.active-panel .panel-header {
+	box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* The source icon sits in the rank column, so the name starts where titles
+   do. It is dim on panes the keys do not act on. */
+.source-icon {
+	flex: 0 0 calc(3ch + 10px);
+	display: inline-flex;
+	justify-content: flex-end;
+	margin-right: calc(-1 * var(--header-gap));
+	padding-right: 10px;
+	color: var(--accent);
+	opacity: 0.55;
+}
+
+.source-icon svg {
+	width: 14px;
+	height: 14px;
+	fill: currentColor;
+}
+
+.panel.active-panel .source-icon {
+	opacity: 1;
+}
+
+a.source-name {
+	flex-shrink: 0;
+	color: var(--text-secondary);
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.panel.active-panel a.source-name {
+	color: var(--text-heading);
+}
+
+a.source-name:hover {
+	text-decoration: underline;
+}
+
+/* The 11px size sits on the notes, so the box keeps the header's font and
+   its `ch` matches the rank column on phones. */
+.panel-notes {
+	display: inline-flex;
+	gap: 8px;
+	white-space: nowrap;
+}
+
+.panel-notes > * {
+	font-size: 11px;
+}
+
+.stale-text {
+	color: var(--offline);
+}
+
+.new-count {
+	color: var(--text-secondary);
+}
+
+/* Filters: bracketed words and plain menus, read as text until hovered. */
+
+.segments {
+	display: none;
+	margin-left: auto;
+	gap: 2px;
+	flex-shrink: 0;
+}
+
+.js .segments {
+	display: flex;
+}
+
+.segments input[type="radio"] {
+	position: absolute;
+	opacity: 0;
+	pointer-events: none;
+}
+
+.segments label {
+	padding: 2px;
+	font-size: 12px;
+	color: var(--text-meta);
+	cursor: pointer;
+	transition: color 0.15s;
+}
+
+.segments label:hover,
+.segments label.active {
+	color: var(--text-primary);
+}
+
+/* Every option reserves its brackets and the chosen one shows them, so a
+   switch never changes the group's width. */
+/* The second `content` gives screen readers no text; browsers without CSS
+   alt text keep the first. */
+.segments label::before {
+	content: "[";
+	content: "[" / "";
+}
+
+.segments label::after {
+	content: "]";
+	content: "]" / "";
+}
+
+.segments label::before,
+.segments label::after {
+	color: var(--text-secondary);
+	visibility: hidden;
+}
+
+.segments label.active::before,
+.segments label.active::after {
+	visibility: visible;
+}
+
+.segments input[type="radio"]:focus-visible + label {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+.p-short {
+	display: none;
+}
+
+.panel-header select {
+	display: none;
+	flex-shrink: 0;
+	margin-left: auto;
+	appearance: none;
+	field-sizing: content;
+	text-align-last: right;
+	font-family: inherit;
+	font-size: 12px;
+	color: var(--text-secondary);
+	cursor: pointer;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	padding: 4px 22px 4px 8px;
+	background-color: transparent;
+	background-image:
+		linear-gradient(45deg, transparent 50%, currentColor 50%),
+		linear-gradient(135deg, currentColor 50%, transparent 50%);
+	background-position:
+		calc(100% - 11px) 55%,
+		calc(100% - 7px) 55%;
+	background-size: 4px 4px;
+	background-repeat: no-repeat;
+	transition: border-color 0.15s ease;
+}
+
+.js .panel-header select {
+	display: revert;
+}
+
+/* Filters sit together at the right: only the first one takes the free
+   space. Phones place them in grid columns instead. */
+@media (min-width: 900px) {
+	.panel-header .segments ~ select {
+		margin-left: 0;
+	}
+}
+
+.panel-header select:hover {
+	color: var(--text-primary);
+	border-color: var(--border-input);
+}
+
+.panel-header select:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+/* A tight pane: period letters first, then less gap and no stale age (it
+   stays in the tooltip). The name never shrinks. */
+@container (max-width: 520px) {
+	.gh-period .p-long {
+		display: none;
+	}
+	.gh-period .p-short {
+		display: inline;
+	}
+}
+
+@container (max-width: 420px) {
+	.panel-header {
+		--header-gap: 5px;
+	}
+	.stale-age {
+		display: none;
+	}
+}
+
+/* GitHub period tabs */
+
+.gh-tabs {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	overflow: hidden;
+}
+
+.tab-content {
+	display: none;
+	opacity: 0;
+	scrollbar-width: thin;
+	scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.tab-content.active {
+	display: block;
+	flex: 1;
+	overflow-y: auto;
+	opacity: 1;
+	transition: opacity 0.15s ease;
+}
+
+/* Browsers without @starting-style use the .tab-content opacity fallback above. */
+@starting-style {
+	.tab-content.active {
+		opacity: 0;
+	}
+}
+
+/* Density where the panes sit side by side. */
+@media (min-width: 900px) {
+	.panel-header {
+		height: 36px;
+	}
+}
+
+/* Phone: one pane per screen, swiped. The icon keeps the rank column; the
+   notes sit under the name. */
+@media (max-width: 899px) {
+	.dashboard {
+		display: flex;
+		overflow-x: auto;
+		scroll-snap-type: x mandatory;
+		gap: 0;
+		scrollbar-width: none;
+	}
+	.dashboard::-webkit-scrollbar {
+		display: none;
+	}
+	.panel {
+		flex: 0 0 100%;
+		scroll-snap-align: start;
+		outline: none;
+	}
+	.panel-header {
+		display: grid;
+		grid-template-columns: calc(3ch + 10px) minmax(0, 1fr) auto auto;
+		align-items: center;
+		column-gap: 0;
+		height: auto;
+		min-height: 56px;
+		position: relative;
+	}
+	.panel.active-panel .panel-header {
+		box-shadow: none;
+	}
+	.panel .source-icon {
+		margin: 0;
+		opacity: 1;
+	}
+	.panel a.source-name {
+		grid-column: 2;
+		color: var(--text-heading);
+	}
+	/* The notes sit under the name without moving it. */
+	.panel-notes {
+		position: absolute;
+		left: calc(16px + 3ch + 10px);
+		top: 37px;
+		line-height: 14px;
+	}
+	.panel-header .segments {
+		grid-column: 3;
+		margin: 0 0 0 8px;
+	}
+	.panel-header select {
+		grid-column: 4;
+		margin: 0 0 0 8px;
+		max-width: 17ch;
+		min-height: 44px;
+		padding: 8px 24px 8px 10px;
+		font-size: 14px;
+		text-overflow: ellipsis;
+	}
+	.segments label {
+		min-height: 44px;
+		min-width: 44px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 4px 6px;
+	}
+	.gh-period .p-long {
+		display: none;
+	}
+	.gh-period .p-short {
+		display: inline;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.panel-header select,
+	.segments label,
+	.tab-content.active {
+		transition: none !important;
+	}
+}
