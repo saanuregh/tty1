@@ -1,14 +1,12 @@
 use maud::{Markup, PreEscaped, html};
 
+use super::items::{render_gh_fragment, render_hn_fragment, render_reddit_fragment};
 use super::shell::page_shell;
-use super::utils::{SEP, fmt_num, format_time_ago};
+use super::utils::{SEP, format_time_ago};
 use crate::cache::unix_now;
 use crate::cache::{DataSnapshot, Provider, gh_key, hn_key, reddit_key};
 use crate::config;
 use crate::list_age::{ListAge, list_age};
-use crate::providers::github::{GhTrending, TrendingRepo};
-use crate::providers::hackernews::HnStory;
-use crate::providers::reddit::{RedditFeed, RedditPost};
 
 /// The first-paint selection. Values match the dashboard's select/radio
 /// values (GH language lowercased).
@@ -76,21 +74,6 @@ pub fn valid_sub(value: &str) -> bool {
     value == config::FILTER_ALL || config::REDDIT_SUBREDDITS.contains(&value)
 }
 
-fn safe_http_url(url: &str) -> Option<&str> {
-    let url = url.trim();
-    let scheme = url.split_once(':')?.0;
-    (matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
-        && !url.chars().any(char::is_control))
-    .then_some(url)
-}
-
-fn is_hex_color(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    matches!(bytes.len(), 4 | 7)
-        && bytes.first() == Some(&b'#')
-        && bytes[1..].iter().all(|byte| byte.is_ascii_hexdigit())
-}
-
 /// GitHub keys use the display name (`Rust`), the DOM lowercase (`rust`).
 /// `all` is the same in both.
 pub fn lang_display(value: &str) -> Option<&'static str> {
@@ -106,48 +89,57 @@ pub fn lang_display(value: &str) -> Option<&'static str> {
 pub fn render_page(data: &DataSnapshot, view: &View) -> String {
     let view = view.clone().normalized();
     let list_version = |provider: Provider| provider.version(data).max(0) as u64;
-    // The badge describes the list on screen; the client re-checks it on every
+    // The stale note describes the list on screen; the client re-checks it on every
     // list switch, fragment swap, and time refresh.
     let now = unix_now();
-    let stale = |key: String| list_age(data, &key).is_stale(now);
+    let age = |key: String| list_age(data, &key);
 
     page_shell(super::DASHBOARD_CSS, html! {
         main #main-content .dashboard {
             h1.visually-hidden { "tty1 tech news dashboard" }
-            section.panel.hn-panel .stale[stale(hn_key(&view.hn))] aria-label="Hacker News" {
+            @let hn_age = age(hn_key(&view.hn));
+            section.panel.hn-panel aria-label="Hacker News" {
                 (panel_header(
                     include_str!("../static/icons/hn.svg"),
-                    "",
                     "hn-link",
-                    "Hackernews",
+                    "Hacker News",
                     "https://news.ycombinator.com/",
+                    stale_note(hn_age, now),
                     html! {
-                        select.hn-select aria-label="HN page" {
+                        .segments.hn-page role="group" aria-label="HN page" {
                             @for &(name, _) in config::HN_PAGES {
-                                option value=(name) selected[name == view.hn] { (name) }
+                                input id=(format!("hn-page-{name}"))
+                                      type="radio" name="hn-page" value=(name)
+                                      checked[name == view.hn];
+                                label .active[name == view.hn]
+                                      for=(format!("hn-page-{name}")) { (name) }
                             }
                         }
                     },
                 ))
                 (render_hn_pages(data, &view, list_version(Provider::Hn)))
             }
-            section.panel.gh-panel
-                .stale[stale(gh_key(&view.period, &view.lang))] aria-label="GitHub Trending" {
+            @let gh_age = age(gh_key(&view.period, &view.lang));
+            section.panel.gh-panel aria-label="GitHub Trending" {
                 (panel_header(
                     include_str!("../static/icons/github.svg"),
-                    "gh-icon",
                     "gh-link",
-                    "GitHub Trending",
+                    "GitHub",
                     "https://github.com/trending",
+                    stale_note(gh_age, now),
                     html! {
-                        .tab-labels role="group" aria-label="Trending period" {
+                        .segments.gh-period role="group" aria-label="Trending period" {
                             @for &period in config::GITHUB_PERIODS {
+                                // The label's text shrinks to one letter in a
+                                // narrow panel; the name stays the full word.
                                 input id=(format!("gh-tab-{period}"))
-                                      type="radio" name="gh-tab"
+                                      type="radio" name="gh-tab" aria-label=(period)
                                       checked[period == view.period];
                                 label .active[period == view.period]
-                                      for=(format!("gh-tab-{period}"))
-                                      { (&period[..1]) }
+                                      for=(format!("gh-tab-{period}")) {
+                                    span.p-long { (period) }
+                                    span.p-short { (&period[..1]) }
+                                }
                             }
                         }
                         select.lang-select aria-label="Programming language" {
@@ -168,13 +160,14 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                     }
                 }
             }
-            section.panel.reddit-panel .stale[stale(reddit_key(&view.sub))] aria-label="Reddit" {
+            @let reddit_age = age(reddit_key(&view.sub));
+            section.panel.reddit-panel aria-label="Reddit" {
                 (panel_header(
                     include_str!("../static/icons/reddit.svg"),
-                    "reddit-icon",
                     "reddit-link",
                     "Reddit",
                     "https://www.reddit.com",
+                    stale_note(reddit_age, now),
                     html! {
                         select.subreddit-select aria-label="Subreddit" {
                             option value=(config::FILTER_ALL) selected[view.sub == config::FILTER_ALL] { (config::FILTER_ALL) }
@@ -193,6 +186,13 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
             button.swipe-dot.dot-reddit type="button" aria-label="Reddit" {}
         }
         footer.last-updated {
+            span.hints {
+                @for (index, (key, action)) in KEY_HINTS.iter().enumerate() {
+                    @if index > 0 { span.sep { (SEP) } }
+                    kbd { (key) } " " (action)
+                }
+            }
+            span.offline-text hidden title="offline \u{00b7} showing cached content" { "offline" }
             span.last-updated-label { "updated " }
             @for (index, provider) in Provider::ALL.into_iter().enumerate() {
                 @if index > 0 { span.sep { (SEP) } }
@@ -204,6 +204,15 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
         script { (PreEscaped(super::DASHBOARD_JS)) }
     }).into_string()
 }
+
+/// The status line's key hints; the settings page lists every key.
+const KEY_HINTS: &[(&str, &str)] = &[
+    ("h/l", "panel"),
+    ("j/k", "item"),
+    ("enter", "open"),
+    ("c", "comments"),
+    ("f", "filter"),
+];
 
 /// One provider's age in the footer: when it last updated any list. `data-ts`
 /// doubles as the client's data version for that provider.
@@ -252,206 +261,39 @@ fn format_duration(secs: u64) -> String {
 
 fn panel_header(
     icon: &'static str,
-    icon_class: &'static str,
     link_class: &'static str,
     name: &'static str,
     href: &'static str,
+    notes: Markup,
     controls: Markup,
 ) -> Markup {
-    let icon_class = if icon_class.is_empty() {
-        "source-icon".to_string()
-    } else {
-        format!("source-icon {icon_class}")
-    };
     let link_class = format!("source-name {link_class}");
     html! {
         header.panel-header {
-            span class=(icon_class) aria-hidden="true" { (PreEscaped(icon)) }
+            span.source-icon aria-hidden="true" { (PreEscaped(icon)) }
             a class=(link_class) href=(href) target="_blank" rel="noopener" { (name) }
-            span.visually-hidden.stale-label { " (stale)" }
+            span.panel-notes {
+                (notes)
+                span.new-count hidden {}
+            }
             (controls)
         }
     }
 }
 
-// ── Item renderers ──────────────────────────────────────────────────
-
-fn render_hn_story(story: &HnStory) -> Markup {
-    let hn_url = safe_http_url(&story.hn_url).unwrap_or("#");
-    let link_url = story
-        .url
-        .as_deref()
-        .and_then(safe_http_url)
-        .or_else(|| safe_http_url(&story.hn_url))
-        .unwrap_or("#");
-
+/// "stale 1d" beside the panel name while the shown list is stale. The client
+/// rewrites it on every list switch, fragment swap, and time refresh.
+fn stale_note(age: ListAge, now: i64) -> Markup {
+    let fetched = age.fetched.max(0) as u64;
+    let title = if fetched == 0 {
+        "Stale: never updated".to_string()
+    } else {
+        format!("Stale: updated {} ago", format_time_ago(fetched))
+    };
     html! {
-        span.story-title {
-            a href=(link_url) {
-                (story.title)
-            }
-            @if let Some(domain) = &story.domain {
-                span.story-domain { "(" (domain) ")" }
-            }
-        }
-        div.story-meta {
-            span.dot {}
-            span.points { (story.score) " pts" }
-            span.sep { (SEP) }
-            (story.author)
-            span.sep { (SEP) }
-            time.time-ago data-ts=(story.created_at) { (format_time_ago(story.created_at)) }
-            span.sep { (SEP) }
-            a href=(hn_url) {
-                (story.comment_count) " comments"
-            }
-        }
-    }
-}
-
-fn render_gh_repo(repo: &TrendingRepo) -> Markup {
-    html! {
-        span.repo-title {
-            a href=(repo.url) {
-                span.repo-author { (&repo.author) "/" }
-                (&repo.name)
-            }
-        }
-        @if !repo.description.is_empty() {
-            details.repo-desc {
-                summary { (&repo.description) }
-            }
-        }
-        div.repo-meta {
-            @if let Some(lang) = &repo.language {
-                @if let Some(color) = repo
-                    .language_color
-                    .as_deref()
-                    .filter(|color| is_hex_color(color))
-                {
-                    svg.lang-dot viewBox="0 0 8 8" aria-hidden="true" {
-                        circle cx="4" cy="4" r="4" fill=(color) {}
-                    }
-                }
-                span.repo-lang { (lang) }
-                span.sep { (SEP) }
-            }
-            span.repo-stars { "\u{2605} " (fmt_num(repo.stars)) }
-            span.sep { (SEP) }
-            span.repo-forks { (fmt_num(repo.forks)) " forks" }
-            @if !repo.period_stars.is_empty() {
-                span.sep { (SEP) }
-                span.period-stars { (&repo.period_stars) }
-            }
-        }
-    }
-}
-
-fn render_reddit_post(post: &RedditPost) -> Markup {
-    let created_ts = post.created_at as u64;
-    let permalink = safe_http_url(&post.permalink).unwrap_or("#");
-    let link_url = safe_http_url(&post.url)
-        .or_else(|| safe_http_url(&post.permalink))
-        .unwrap_or("#");
-    html! {
-        span.reddit-post-title {
-            a href=(link_url) {
-                (post.title)
-            }
-            span.reddit-sub { "r/" (post.subreddit) }
-        }
-        div.reddit-post-meta {
-            span.reddit-dot {}
-            span.reddit-score { (post.score) " pts" }
-            span.sep { (SEP) }
-            (post.author)
-            span.sep { (SEP) }
-            time.time-ago data-ts=(created_ts) { (format_time_ago(created_ts)) }
-            span.sep { (SEP) }
-            a href=(permalink) {
-                (post.comment_count) " comments"
-            }
-            @if !post.is_self {
-                span.sep { (SEP) }
-                span.reddit-domain { (post.domain) }
-            }
-        }
-    }
-}
-
-// ── Fragment renderers ──────────────────────────────────────────────
-// Each returns a complete <ol> the client swaps in.
-
-pub fn render_hn_fragment(
-    name: &str,
-    stories: Option<&Vec<HnStory>>,
-    version: u64,
-    age: ListAge,
-) -> Markup {
-    html! {
-        ol.stories data-for-page=(name) data-loaded="true" data-version=(version)
-            data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
-            li.empty-state { "no stories" }
-            @for story in stories.into_iter().flatten() {
-                li.story { (render_hn_story(story)) }
-            }
-        }
-    }
-}
-
-pub fn render_gh_fragment(
-    trending: &GhTrending,
-    period: &str,
-    lang: &str,
-    version: u64,
-    age: ListAge,
-) -> Option<Markup> {
-    let display = lang_display(lang)?;
-    let lookup = (period.to_string(), display.to_string());
-    Some(html! {
-        ol.repos data-for-lang=(lang) data-loaded="true" data-version=(version)
-            data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
-            li.empty-state { "no repos" }
-            @for repo in trending.get(&lookup).into_iter().flatten() {
-                li.repo { (render_gh_repo(repo)) }
-            }
-        }
-    })
-}
-
-pub fn render_reddit_fragment(feed: &RedditFeed, sub: &str, version: u64, age: ListAge) -> Markup {
-    let lookup = sub.to_lowercase();
-    html! {
-        ol.reddit-posts data-for-sub=(sub) data-loaded="true" data-version=(version)
-            data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
-            li.empty-state { "no posts" }
-            @for post in feed.get(lookup.as_str()).into_iter().flatten() {
-                li.reddit-post { (render_reddit_post(post)) }
-            }
-        }
-    }
-}
-
-pub fn render_gh_custom_fragment(repos: &[TrendingRepo], version: u64, age: ListAge) -> Markup {
-    html! {
-        ol.repos data-for-lang="mine" data-loaded="true" data-custom="true" data-version=(version)
-            data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
-            li.empty-state { "no repos" }
-            @for repo in repos {
-                li.repo { (render_gh_repo(repo)) }
-            }
-        }
-    }
-}
-
-pub fn render_reddit_custom_fragment(posts: &[RedditPost], version: u64, age: ListAge) -> Markup {
-    html! {
-        ol.reddit-posts data-for-sub="all" data-loaded="true" data-custom="true" data-version=(version)
-            data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
-            li.empty-state { "no posts" }
-            @for post in posts {
-                li.reddit-post { (render_reddit_post(post)) }
-            }
+        span.stale-text hidden[!age.is_stale(now)] title=(title) {
+            "stale"
+            @if fetched > 0 { span.stale-age { " " (format_time_ago(fetched)) } }
         }
     }
 }
@@ -532,32 +374,16 @@ fn render_reddit_feed(data: &DataSnapshot, view: &View, version: u64) -> Markup 
 mod tests {
     use super::*;
 
-    fn post(subreddit: &str, title: &str) -> RedditPost {
-        RedditPost {
-            title: title.into(),
-            url: "https://example.com".into(),
-            permalink: "https://reddit.com/r/example".into(),
-            subreddit: subreddit.into(),
-            score: 1,
-            author: "author".into(),
-            created_at: 0.0,
-            comment_count: 0,
-            domain: "example.com".into(),
-            is_self: false,
-            stickied: false,
-        }
-    }
-
-    const AGE: ListAge = ListAge {
-        fetched: 1_700_000_000,
-        stale_after: 1_800,
-    };
-
-    #[test]
-    fn fragment_carries_list_age() {
-        let markup = render_hn_fragment("top", None, 1, AGE).into_string();
-        assert!(markup.contains(r#"data-fetched="1700000000""#));
-        assert!(markup.contains(r#"data-stale-after="1800""#));
+    /// Whether the panel's stale note renders without `hidden`.
+    fn note_shown(page: &str, panel: &str) -> bool {
+        let section = page
+            .find(&format!(r#"class="panel {panel}""#))
+            .expect("panel");
+        let note = page[section..]
+            .find(r#"<span class="stale-text""#)
+            .expect("note")
+            + section;
+        !page[note..].starts_with(r#"<span class="stale-text" hidden"#)
     }
 
     #[test]
@@ -578,67 +404,10 @@ mod tests {
 
         let page = render_page(&data, &view);
 
-        assert!(
-            page.contains(r#"class="panel gh-panel stale""#),
-            "weekly is stale"
-        );
-        assert!(page.contains(r#"class="panel hn-panel""#), "hn is fresh");
+        assert!(note_shown(&page, "gh-panel"), "weekly is stale");
+        assert!(!note_shown(&page, "hn-panel"), "hn is fresh");
         let daily = render_page(&data, &View::default());
-        assert!(
-            daily.contains(r#"class="panel gh-panel""#),
-            "daily is fresh"
-        );
-    }
-
-    #[test]
-    fn language_colors_must_be_hex() {
-        for valid in ["#fff", "#dea584", "#00ADD8"] {
-            assert!(is_hex_color(valid), "{valid}");
-        }
-        for invalid in ["", "fff", "#xyz", "#12345", "red", "#1234567"] {
-            assert!(!is_hex_color(invalid), "{invalid}");
-        }
-    }
-
-    #[test]
-    fn mixed_case_subreddit_renders_posts() {
-        let feed = RedditFeed::from([(
-            "claudeai".to_string(),
-            vec![post("ClaudeAI", "hello from claude")],
-        )]);
-
-        let markup = render_reddit_fragment(&feed, "ClaudeAI", 1, AGE).into_string();
-
-        assert!(markup.contains("hello from claude"));
-        assert!(markup.contains(r#"data-for-sub="ClaudeAI""#));
-    }
-
-    #[test]
-    fn unsafe_story_url_falls_back_to_hn() {
-        let mut story = crate::providers::hackernews::test_story("unsafe");
-        story.url = Some("javascript:alert(1)".into());
-
-        let markup = render_hn_fragment("top", Some(&vec![story]), 1, AGE).into_string();
-
-        assert!(markup.contains("https://news.ycombinator.com/item?id=1"));
-        assert!(!markup.contains("javascript:"));
-    }
-
-    #[test]
-    fn unsafe_reddit_url_falls_back_to_permalink() {
-        let mut item = post("rust", "unsafe");
-        item.url = "data:text/html,boom".into();
-
-        let markup = render_reddit_fragment(
-            &RedditFeed::from([("rust".to_string(), vec![item])]),
-            "rust",
-            1,
-            AGE,
-        )
-        .into_string();
-
-        assert!(markup.contains("https://reddit.com/r/example"));
-        assert!(!markup.contains("data:text/html"));
+        assert!(!note_shown(&daily, "gh-panel"), "daily is fresh");
     }
 
     #[test]
@@ -652,5 +421,60 @@ mod tests {
         .normalized();
 
         assert_eq!(view, View::default());
+    }
+
+    /// The default page without its inlined `<style>` and `<script>` text.
+    fn default_page() -> String {
+        let mut data = DataSnapshot::empty();
+        crate::list_age::backfill(&mut data);
+        let mut page = render_page(&data, &View::default());
+        for (open, close) in [("<style>", "</style>"), ("<script>", "</script>")] {
+            while let Some(start) = page.find(open) {
+                let end = page[start..].find(close).expect("closed") + start + close.len();
+                page.replace_range(start..end, "");
+            }
+        }
+        page
+    }
+
+    #[test]
+    fn hn_page_is_radio_group() {
+        let page = default_page();
+        assert!(!page.contains("hn-select"), "the select is gone");
+        assert!(
+            page.contains(r#"<div class="segments hn-page" role="group" aria-label="HN page">"#)
+        );
+        for (name, checked) in [("top", true), ("newest", false), ("show", false)] {
+            let input = format!(
+                r#"<input id="hn-page-{name}" type="radio" name="hn-page" value="{name}"{}>"#,
+                if checked { " checked" } else { "" }
+            );
+            assert!(page.contains(&input), "{input}");
+        }
+    }
+
+    #[test]
+    fn header_names() {
+        let page = default_page();
+        for name in [">Hacker News</a>", ">GitHub</a>", ">Reddit</a>"] {
+            assert!(page.contains(name), "{name}");
+        }
+        assert!(page.contains(r#"aria-label="GitHub Trending""#));
+        // Each header shows its source icon, hidden from screen readers.
+        assert_eq!(
+            page.matches(r#"<span class="source-icon" aria-hidden="true"><svg"#)
+                .count(),
+            3
+        );
+        assert!(
+            !page.contains("offline-indicator"),
+            "offline is a word in the status line"
+        );
+        // The client fills and shows the count of new items.
+        assert_eq!(
+            page.matches(r#"<span class="new-count" hidden></span>"#)
+                .count(),
+            3
+        );
     }
 }

@@ -1,14 +1,14 @@
 export const KEY = "tty1";
 export const DEFAULT_ORDER = ["hn", "gh", "reddit"] as const;
-export const SELECTORS = [
-	"hn-select",
-	"lang-select",
-	"subreddit-select",
-] as const;
+export const SELECTORS = ["lang-select", "subreddit-select"] as const;
 
 export type Theme = "light" | "dark";
+// "system" is no stored theme: the page follows the operating system.
+export type ThemeChoice = Theme | "system";
 export type SelectorKey = (typeof SELECTORS)[number];
 
+// The HN page is a radio group; its profile key keeps the old select's name
+// so stored profiles still load.
 export interface Profile {
 	theme?: Theme;
 	panels?: string[];
@@ -46,11 +46,14 @@ export function $$<T extends Element = HTMLElement>(
 	return document.querySelectorAll<T>(selector);
 }
 
+// Radios and checkboxes take no text, so page keys still work on them.
 export function isTyping(event: KeyboardEvent): boolean {
 	const target = event.target;
+	if (target instanceof HTMLTextAreaElement) return true;
 	return (
-		target instanceof HTMLElement &&
-		(target.tagName === "INPUT" || target.tagName === "TEXTAREA")
+		target instanceof HTMLInputElement &&
+		target.type !== "radio" &&
+		target.type !== "checkbox"
 	);
 }
 
@@ -64,13 +67,36 @@ export function getTheme(): Theme {
 	return document.documentElement.dataset.theme === "light" ? "light" : "dark";
 }
 
-export function setTheme(theme: Theme): void {
+function systemTheme(): Theme {
+	return matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+export function themeChoice(): ThemeChoice {
+	return load().theme ?? "system";
+}
+
+// Shows a choice without storing it, as THEME_BOOTSTRAP does on load.
+export function applyTheme(choice: ThemeChoice): void {
+	const theme = choice === "system" ? systemTheme() : choice;
 	document.documentElement.dataset.theme = theme;
 	document
 		.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
 		?.setAttribute("content", theme === "light" ? "#f5f5f5" : "#0a0a0a");
+}
+
+// The system theme can change while a page is open; follow it unless a theme
+// is chosen.
+export function followSystemTheme(): void {
+	matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
+		if (themeChoice() === "system") applyTheme("system");
+	});
+}
+
+export function setTheme(choice: ThemeChoice): void {
+	applyTheme(choice);
 	update((profile) => {
-		profile.theme = theme;
+		if (choice === "system") delete profile.theme;
+		else profile.theme = choice;
 	});
 }
 
@@ -114,7 +140,7 @@ export function refreshTimes(root: Document | Element = document): void {
 	if (root === document) {
 		for (const age of document.querySelectorAll<HTMLElement>(".provider-age"))
 			refreshProviderAge(age);
-		refreshStaleBadges();
+		refreshStaleNotes();
 	}
 }
 
@@ -125,9 +151,10 @@ export function refreshProviderAge(age: HTMLElement): void {
 	if (time) time.textContent = timestamp ? timeAgo(timestamp) : "never";
 }
 
-// Badges each panel's icon while the list on screen is older than its
-// `data-stale-after`. A panel whose shown list has not loaded keeps its badge.
-export function refreshStaleBadges(): void {
+// Shows "stale 1d" beside each panel's name while the list on screen is older
+// than its `data-stale-after`. A panel whose shown list has not loaded keeps
+// its note.
+export function refreshStaleNotes(): void {
 	const now = Math.floor(Date.now() / 1000);
 	for (const panel of document.querySelectorAll<HTMLElement>(".panel")) {
 		const list = [
@@ -137,14 +164,17 @@ export function refreshStaleBadges(): void {
 		const fetched = datasetInt(list, "fetched");
 		const staleAfter = datasetInt(list, "staleAfter");
 		const stale = !fetched || now - fetched > staleAfter;
-		panel.classList.toggle("stale", stale);
-		const icon = panel.querySelector<HTMLElement>(".source-icon");
-		if (!icon) continue;
-		if (!stale) icon.removeAttribute("title");
-		else
-			icon.title = fetched
-				? `Stale: updated ${timeAgo(fetched)} ago`
-				: "Stale: never updated";
+		const note = panel.querySelector<HTMLElement>(".stale-text");
+		if (!note) continue;
+		note.hidden = !stale;
+		if (!stale) continue;
+		const age = fetched ? timeAgo(fetched) : "";
+		const ageText = Object.assign(document.createElement("span"), {
+			className: "stale-age",
+			textContent: ` ${age}`,
+		});
+		note.replaceChildren("stale", ...(age ? [ageText] : []));
+		note.title = age ? `Stale: updated ${age} ago` : "Stale: never updated";
 	}
 }
 

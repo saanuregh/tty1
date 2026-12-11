@@ -16,29 +16,15 @@ run = ["cargo fmt", "tombi format Cargo.toml mise.toml", "biome format --write"]
 description = "Check formatting"
 run = ["cargo fmt --check", "tombi format --check Cargo.toml mise.toml", "biome format"]
 
-[tasks.frontend]
-description = "Bundle the frontend into src/static/*.bundle.{js,css} (OUT_DIR overrides)"
-run = """
-#!/usr/bin/env bash
-set -euo pipefail
-out="${OUT_DIR:-src/static}"
-for name in dashboard settings; do
-  bun build "src/static/js/$name.ts" --outfile "$out/$name.bundle.js" --target=browser --format=iife --minify
-  bun build "src/static/css/$name.css" --outfile "$out/$name.bundle.css" --target=browser --minify
-done
-"""
-
 [tasks.lint]
-description = "Check bundles are current, then type-check, Biome, and Clippy"
+description = "Check the Docker Bun version, then type-check, Biome, and Clippy"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-OUT_DIR="$tmp" mise run frontend >/dev/null
-for file in dashboard.bundle.js settings.bundle.js dashboard.bundle.css settings.bundle.css; do
-  cmp -s "src/static/$file" "$tmp/$file" || { echo "$file is stale; run mise run frontend" >&2; exit 1; }
-done
+# build.rs bundles with Bun; the Docker build must use the version mise.toml asks for.
+wanted="$(sed -n 's|^bun = "\\(.*\\)"$|\\1|p' mise.toml)"
+docker="$(sed -n 's|.*oven/bun:\\([0-9.]*\\)-slim .*|\\1|p' Dockerfile)"
+[ -n "$wanted" ] && [ "$wanted" = "$docker" ] || { echo "Dockerfile Bun ${docker:-missing} differs from mise.toml ${wanted:-missing}" >&2; exit 1; }
 bun check
 biome check
 cargo clippy --locked --all-targets -- -D warnings

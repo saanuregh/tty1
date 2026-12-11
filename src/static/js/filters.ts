@@ -1,4 +1,4 @@
-import { $, $$, attrValue, refreshStaleBadges } from "./common.ts";
+import { $, $$, attrValue, refreshStaleNotes } from "./common.ts";
 import { ensureList } from "./fragments.ts";
 
 export function panelVisible(list: Element): boolean {
@@ -54,13 +54,12 @@ export function prefetchWhenIdle(): void {
 
 export function applyFilters(): void {
 	showFilters();
-	refreshStaleBadges();
+	refreshStaleNotes();
 }
 
 function showFilters(): void {
-	const pageSelect = $<HTMLSelectElement>(".hn-select");
-	if (!pageSelect) return;
-	const page = pageSelect.value;
+	const page = $<HTMLInputElement>('[name="hn-page"]:checked')?.value;
+	if (!page) return;
 	showList(".hn-panel ol.stories", "forPage", page);
 	const hackerNewsLink = $<HTMLAnchorElement>(".hn-link");
 	if (hackerNewsLink) {
@@ -74,9 +73,12 @@ function showFilters(): void {
 	const period = tabId.replace("gh-tab-", "");
 	for (const tab of $$(".tab-content"))
 		tab.classList.toggle("active", tab.id === `gh-${period}`);
-	for (const label of $$<HTMLLabelElement>(".tab-labels label")) {
-		const active = label.getAttribute("for") === tabId;
-		label.classList.toggle("active", active);
+	for (const label of $$<HTMLLabelElement>(".segments label")) {
+		const radio = label.control;
+		label.classList.toggle(
+			"active",
+			radio instanceof HTMLInputElement && radio.checked,
+		);
 	}
 
 	const languageSelect = $<HTMLSelectElement>(".lang-select");

@@ -16,6 +16,20 @@ pub fn fmt_num(n: u64) -> String {
     result
 }
 
+/// A count in at most four digits for narrow screens: 914, 5.3k, 62.6k, 1.3m.
+pub fn fmt_short(n: u64) -> String {
+    let (tenths, suffix) = match n {
+        0..1_000 => return n.to_string(),
+        // 999,950 and up would round to "1000.0k".
+        1_000..999_950 => ((n + 50) / 100, "k"),
+        _ => ((n + 50_000) / 100_000, "m"),
+    };
+    match tenths % 10 {
+        0 => format!("{}{suffix}", tenths / 10),
+        digit => format!("{}.{digit}{suffix}", tenths / 10),
+    }
+}
+
 // Mirrored in src/static/js/common.ts; keep both in sync.
 const TIME_UNITS: &[(u64, &str)] = &[
     (31536000, "y"),
@@ -40,4 +54,26 @@ pub fn format_time_ago(unix_time: u64) -> String {
         }
     }
     "0m".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_counts() {
+        for (n, short) in [
+            (0, "0"),
+            (914, "914"),
+            (999, "999"),
+            (1_000, "1k"),
+            (5_277, "5.3k"),
+            (62_646, "62.6k"),
+            (999_949, "999.9k"),
+            (999_950, "1m"),
+            (1_250_000, "1.3m"),
+        ] {
+            assert_eq!(fmt_short(n), short, "{n}");
+        }
+    }
 }

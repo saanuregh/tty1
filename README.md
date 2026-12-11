@@ -9,10 +9,11 @@ A fast dashboard of trending Hacker News stories, GitHub repos, and Reddit posts
 - **Hacker News**: top, newest, and Show HN.
 - **GitHub Trending**: daily, weekly, or monthly, filtered by language.
 - **Reddit**: a curated set of programming subreddits.
-- **Keyboard**: `h`/`l` panels, `j`/`k` items, `f` filter, `Enter` open, `c` comments, `,` settings.
-- **Settings**: theme, panel order, and default filters, stored in the browser and shareable by URL.
+- **Keyboard**: `h`/`l` or `1`-`3` panels, `j`/`k` items, `g`/`G` first/last, `f` filter, `Enter` open, `c` comments, `Space` description, `,` settings. Links open in a new tab; `Shift+Enter` and `Shift+C` open them in this one.
+- **Settings**: theme (system, dark, light), which panels show and in what order, and which subreddits and languages to list; stored in the browser and shareable by URL. Each panel remembers its last filter.
 - **Offline**: installable PWA; lists you have opened work offline.
 - **Live**: the page updates itself when new data arrives.
+- **New items**: rows you had not seen when you opened the tab get a bold rank, and each header counts them (`3 new`). A tab left in the background for 30 minutes starts over.
 
 ## Run
 
@@ -68,19 +69,20 @@ Intervals, lists, and limits are constants in [`src/config.rs`](src/config.rs).
 
 ## Develop
 
+Building needs [Bun](https://bun.sh/): `build.rs` bundles the frontend with it. `mise install` provides the pinned version; set `BUN` to use another binary.
+
 ```sh
 cargo test                 # unit tests
 cargo test -- --ignored    # live HTTP tests (Reddit may 403/429)
-mise run frontend          # rebuild the committed JS/CSS bundles
-mise run lint              # stale-bundle check, type check, Biome, Clippy
+mise run lint              # Docker Bun version check, type check, Biome, Clippy
 mise run browser-test      # browser smoke + accessibility test (needs Chrome)
 ```
 
-Frontend source is in `src/static/js/` and `src/static/css/`. The browser test finds Chrome on `PATH` or via `CHROME_PATH`, and downloads a pinned, hash-checked axe-core.
+Frontend source is in `src/static/js/` and `src/static/css/`; each page's entry file (`dashboard`, `settings`) imports the rest. The browser test finds Chrome on `PATH` or via `CHROME_PATH`, and downloads a pinned, hash-checked axe-core.
 
 ## Credits
 
-Inspired by [hackertab.dev](https://github.com/medyo/hackertab.dev). Icons from [Simple Icons](https://simpleicons.org/) and [Lucide](https://lucide.dev/).
+Inspired by [hackertab.dev](https://github.com/medyo/hackertab.dev). Source icons from [Simple Icons](https://simpleicons.org/); favicon from [Lucide](https://lucide.dev/).
 
 ## License
 

@@ -32,45 +32,20 @@ pub fn render_settings_page() -> String {
                         section.settings-section {
                             span.settings-label { "theme" }
                             div.theme-buttons {
+                                button.theme-btn data-theme="system" { "system" }
                                 button.theme-btn data-theme="dark" { "dark" }
                                 button.theme-btn data-theme="light" { "light" }
                             }
                         }
 
                         section.settings-section {
-                            span.settings-label { "hackernews page" }
-                            div.theme-buttons {
-                                @for &(name, _) in config::HN_PAGES {
-                                    button.hn-btn data-hn=(name) { (name) }
-                                }
-                            }
-                        }
-
-                        section.settings-section {
-                            span.settings-label { "github period" }
-                            div.theme-buttons {
-                                @for &period in config::GITHUB_PERIODS {
-                                    button.period-btn data-period=(period) { (period) }
-                                }
-                            }
-                        }
-
-                        section.settings-section {
-                            span.settings-label { "panels · drag or use arrow keys to reorder" }
+                            span.settings-label { "panels" }
                             div.panel-toggles {
-                                button.panel-toggle.active data-panel="hn" {
-                                    (PreEscaped(include_str!("../static/icons/hn.svg")))
-                                    "hackernews"
-                                }
-                                button.panel-toggle.active data-panel="gh" {
-                                    (PreEscaped(include_str!("../static/icons/github.svg")))
-                                    "github"
-                                }
-                                button.panel-toggle.active data-panel="reddit" {
-                                    (PreEscaped(include_str!("../static/icons/reddit.svg")))
-                                    "reddit"
-                                }
+                                button.panel-toggle.active data-panel="hn" { "hacker news" }
+                                button.panel-toggle.active data-panel="gh" { "github" }
+                                button.panel-toggle.active data-panel="reddit" { "reddit" }
                             }
+                            div.setting-hint { "drag or use arrow keys to reorder" }
                         }
 
                         section.settings-section {
@@ -106,7 +81,10 @@ pub fn render_settings_page() -> String {
                         section.settings-section {
                             span.settings-label { "share profile" }
                             div.share-row {
-                                input.share-url type="text" aria-label="Share profile URL" readonly;
+                                // The share link leaves out the default HN page and period.
+                                input.share-url type="text" aria-label="Share profile URL" readonly
+                                    data-default-hn=(config::HN_PAGES[0].0)
+                                    data-default-period=(config::GITHUB_PERIODS[0]);
                                 button.share-btn { "copy link" }
                             }
                         }
@@ -121,11 +99,14 @@ pub fn render_settings_page() -> String {
                             span.settings-label { "keyboard shortcuts" }
                             div.keybind-list {
                                 (keybind_row(&["h", "l"], "switch panels"))
+                                (keybind_row(&["1", "2", "3"], "go to panel"))
                                 (keybind_row(&["j", "k"], "navigate items"))
+                                (keybind_row(&["g", "G"], "first / last item"))
                                 (keybind_row(&["f"], "focus filter"))
-                                (keybind_row(&["Enter"], "open link"))
-                                (keybind_row(&["Shift+Enter"], "open in new tab"))
-                                (keybind_row(&["c"], "open comments"))
+                                (keybind_row(&["Enter"], "open link in new tab"))
+                                (keybind_row(&["c"], "open comments in new tab"))
+                                (keybind_row(&["Shift+Enter", "Shift+C"], "open in this tab"))
+                                (keybind_row(&["Space"], "expand description"))
                                 (keybind_row(&["r"], "refresh"))
                                 (keybind_row(&["t"], "toggle theme"))
                                 (keybind_row(&["Escape"], "unfocus"))

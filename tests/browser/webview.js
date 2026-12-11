@@ -223,3 +223,17 @@ export async function assertAccessible(view, label) {
 		})))`);
 	assert.deepEqual(violations, [], `${label} accessibility violations`);
 }
+
+// Bun.WebView has no network-idle wait; navigation resolves on load, then
+// this lets hydration fetches settle.
+export async function goto(view, url) {
+	await view.navigate(url);
+	await Bun.sleep(500);
+}
+// Waits out colour transitions so axe never sees a half-faded button.
+export const setTheme = (view, theme) =>
+	view.evaluate(`(() => {
+		document.documentElement.dataset.theme = "${theme}";
+		getComputedStyle(document.body).color;
+		return Promise.all(document.getAnimations().map((a) => a.finished)).then(() => true);
+	})()`);

@@ -9,12 +9,7 @@
 	},
 	"files": {
 		"ignoreUnknown": true,
-		"includes": [
-			"**",
-			"!.claude",
-			"!src/static/*.bundle.js",
-			"!src/static/*.bundle.css"
-		]
+		"includes": ["**", "!.claude"]
 	},
 	"formatter": {
 		"indentStyle": "tab"
@@ -26,7 +21,7 @@
 				"noSvgWithoutTitle": "off"
 			},
 			"correctness": {
-				// Generated bundles are ignored above; source files are ES modules.
+				// Source files are ES modules.
 				"noUnusedFunctionParameters": "off"
 			},
 			"suspicious": {

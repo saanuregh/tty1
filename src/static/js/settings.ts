@@ -1,20 +1,24 @@
 import {
 	$,
 	$$,
+	applyTheme,
 	clearViewCookies,
 	DEFAULT_ORDER,
-	getTheme,
+	followSystemTheme,
 	isTyping,
 	KEY,
 	load,
 	save,
 	setTheme,
 	syncViewCookie,
+	themeChoice,
 } from "./common.ts";
 
 (() => {
+	followSystemTheme();
+
 	function updateThemeBtns(): void {
-		const current = getTheme();
+		const current = themeChoice();
 		for (const button of $$<HTMLButtonElement>(".theme-btn")) {
 			const active = button.dataset.theme === current;
 			button.classList.toggle("active", active);
@@ -27,7 +31,8 @@ import {
 	for (const button of $$<HTMLButtonElement>(".theme-btn")) {
 		button.addEventListener("click", () => {
 			const theme = button.dataset.theme;
-			if (theme === "light" || theme === "dark") setTheme(theme);
+			if (theme === "light" || theme === "dark" || theme === "system")
+				setTheme(theme);
 			updateThemeBtns();
 		});
 	}
@@ -43,8 +48,6 @@ import {
 		lang: $$<HTMLInputElement>(".lang-check"),
 	} as const;
 	type CheckTarget = keyof typeof checkGroups;
-	const hnBtns = $$<HTMLButtonElement>(".hn-btn");
-	const periodBtns = $$<HTMLButtonElement>(".period-btn");
 	const shareInput = $<HTMLInputElement>(".share-url");
 	const shareBtn = $<HTMLButtonElement>(".share-btn");
 	const container = $(".panel-toggles");
@@ -70,44 +73,12 @@ import {
 		).flatMap((button) => (button.dataset.panel ? [button.dataset.panel] : []));
 	}
 
-	function activeVal(
-		buttons: NodeListOf<HTMLButtonElement>,
-		key: string,
-	): string | undefined {
-		const button = Array.from(buttons).find((candidate) =>
-			candidate.classList.contains("active"),
-		);
-		return button ? button.dataset[key] : buttons[0]?.dataset[key];
-	}
-
 	function updatePanelState(): void {
 		for (const button of panelBtns) {
 			button.setAttribute(
 				"aria-pressed",
 				String(button.classList.contains("active")),
 			);
-		}
-	}
-
-	function radioGroup(
-		buttons: NodeListOf<HTMLButtonElement>,
-		key: string,
-		stored: string | undefined,
-		callback: () => void,
-	): void {
-		for (const button of buttons) {
-			const active = button.dataset[key] === stored;
-			button.classList.toggle("active", active);
-			button.setAttribute("aria-pressed", String(active));
-			button.addEventListener("click", () => {
-				for (const candidate of buttons) {
-					candidate.classList.remove("active");
-					candidate.setAttribute("aria-pressed", "false");
-				}
-				button.classList.add("active");
-				button.setAttribute("aria-pressed", "true");
-				callback();
-			});
 		}
 	}
 
@@ -132,14 +103,17 @@ import {
 				: "select all";
 	}
 
+	// The HN page and period are chosen on the dashboard; the share link reads
+	// them from the stored profile.
 	function currentProfile() {
+		const stored = load();
 		return {
 			panels: activePanels(),
 			subs: checked(checkGroups.sub),
 			langs: checked(checkGroups.lang),
 			order: panelOrder(),
-			hn: activeVal(hnBtns, "hn"),
-			period: activeVal(periodBtns, "period"),
+			hn: stored["hn-select"],
+			period: stored.gh?.replace("gh-tab-", ""),
 		};
 	}
 
@@ -154,9 +128,9 @@ import {
 			params.set("langs", profile.langs.join(","));
 		if (!profile.order.every((key, index) => key === DEFAULT_ORDER[index]))
 			params.set("order", profile.order.join(","));
-		if (profile.hn && profile.hn !== hnBtns[0]?.dataset.hn)
+		if (profile.hn && profile.hn !== shareInput?.dataset.defaultHn)
 			params.set("hn", profile.hn);
-		if (profile.period && profile.period !== periodBtns[0]?.dataset.period)
+		if (profile.period && profile.period !== shareInput?.dataset.defaultPeriod)
 			params.set("period", profile.period);
 		const query = params.toString();
 		return `${window.location.origin}/${query ? `?${query}` : ""}`;
@@ -179,12 +153,6 @@ import {
 		if (current.order.every((key, index) => key === DEFAULT_ORDER[index]))
 			delete profile.order;
 		else profile.order = current.order;
-		if (current.hn && current.hn !== hnBtns[0]?.dataset.hn)
-			profile["hn-select"] = current.hn;
-		else delete profile["hn-select"];
-		if (current.period && current.period !== periodBtns[0]?.dataset.period)
-			profile.gh = `gh-tab-${current.period}`;
-		else delete profile.gh;
 		save(profile);
 		syncViewCookie();
 		if (shareInput) shareInput.value = generateShareUrl();
@@ -210,20 +178,6 @@ import {
 	}
 	if (profile.order) reorderButtons(profile.order);
 	updatePanelState();
-	radioGroup(
-		hnBtns,
-		"hn",
-		profile["hn-select"] || hnBtns[0]?.dataset.hn,
-		saveProfile,
-	);
-	radioGroup(
-		periodBtns,
-		"period",
-		profile.gh
-			? profile.gh.replace("gh-tab-", "")
-			: periodBtns[0]?.dataset.period,
-		saveProfile,
-	);
 	updateToggleText("sub");
 	updateToggleText("lang");
 	syncViewCookie();
@@ -342,23 +296,10 @@ import {
 	resetButton?.addEventListener("click", () => {
 		localStorage.removeItem(KEY);
 		clearViewCookies();
-		document.documentElement.removeAttribute("data-theme");
-		document
-			.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-			?.setAttribute("content", "#0a0a0a");
+		applyTheme("system");
 		updateThemeBtns();
 		for (const button of panelBtns) button.classList.add("active");
 		updatePanelState();
-		for (const [index, button] of hnBtns.entries()) {
-			const active = index === 0;
-			button.classList.toggle("active", active);
-			button.setAttribute("aria-pressed", String(active));
-		}
-		for (const [index, button] of periodBtns.entries()) {
-			const active = index === 0;
-			button.classList.toggle("active", active);
-			button.setAttribute("aria-pressed", String(active));
-		}
 		for (const checks of Object.values(checkGroups))
 			for (const check of checks) check.checked = true;
 		updateToggleText("sub");

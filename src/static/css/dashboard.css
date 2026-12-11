@@ -1,2 +1,4 @@
-@import "../common.css";
-@import "../dashboard.css";
+@import "./common.css";
+@import "./panels.css";
+@import "./rows.css";
+@import "./status.css";

@@ -29,9 +29,6 @@ pub fn page_shell(page_css: &str, content: Markup) -> Markup {
             }
             body {
                 a.skip-link href="#main-content" { "Skip to content" }
-                aside.offline-indicator.is-hidden aria-label="offline" aria-hidden="true" title="offline \u{00b7} showing cached content" {
-                    (PreEscaped(include_str!("../static/icons/offline.svg")))
-                }
                 (content)
                 script { (PreEscaped(SW_REGISTER)) }
             }
@@ -47,20 +44,11 @@ pub fn render_loading_page() -> String {
                 .loading-spinner {}
                 .loading-text { "fetching sources" }
                 .loading-sources {
-                    span.loading-src.hn-accent {
-                        (PreEscaped(include_str!("../static/icons/hn.svg")))
-                        "hackernews"
-                    }
+                    span { "hacker news" }
                     span.loading-sep { (SEP) }
-                    span.loading-src.gh-accent {
-                        (PreEscaped(include_str!("../static/icons/github.svg")))
-                        "github"
-                    }
+                    span { "github" }
                     span.loading-sep { (SEP) }
-                    span.loading-src.reddit-accent {
-                        (PreEscaped(include_str!("../static/icons/reddit.svg")))
-                        "reddit"
-                    }
+                    span { "reddit" }
                 }
             }
         },
