@@ -12,6 +12,11 @@ const openViews = new Set();
 // cdp() allows one call in flight per view, so every call goes through a
 // per-view serial queue.
 const cdpQueues = new WeakMap();
+let defaultErrors = null;
+
+export function setDefaultErrorCollector(errors) {
+	defaultErrors = errors;
+}
 
 export function cdp(view, method, params) {
 	const previous = cdpQueues.get(view) || Promise.resolve();
@@ -37,7 +42,7 @@ export async function newView({
 	javaScriptEnabled = true,
 	serviceWorkers = "allow",
 	fresh = true,
-	errors,
+	errors = defaultErrors,
 } = {}) {
 	const view = new Bun.WebView({
 		width,

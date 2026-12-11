@@ -15,7 +15,11 @@ import { checkOfflineWord } from "./browser/offline.js";
 import { checkPhoneLayout } from "./browser/phone.js";
 import { checkSeen } from "./browser/seen.js";
 import { checkSettings } from "./browser/settings.js";
-import { closeAllViews, newView } from "./browser/webview.js";
+import {
+	closeAllViews,
+	newView,
+	setDefaultErrorCollector,
+} from "./browser/webview.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const binary = path.join(root, "target", "debug", "tty1");
@@ -60,11 +64,11 @@ async function waitForHealth() {
 try {
 	await waitForHealth();
 	const errors = [];
+	setDefaultErrorCollector(errors);
 	const page = await newView({
 		origin: base,
 		width: 1280,
 		height: 900,
-		errors,
 	});
 
 	await checkDashboard(page, base);

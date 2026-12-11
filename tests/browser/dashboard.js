@@ -9,6 +9,7 @@ import {
 	setOffline,
 	setTheme,
 	text,
+	waitFor,
 	waitForSelector,
 } from "./webview.js";
 
@@ -147,8 +148,13 @@ export async function checkCustomListsAndSwipe(page, base) {
 	);
 
 	// A private custom fragment is cached by the browser-local service worker
-	// and remains available after going offline.
+	// and remains available after changing filters (mutating cookies) and going offline.
 	await page.evaluate("navigator.serviceWorker.ready.then(() => true)");
+	await page.click('.segments label[for="hn-page-show"]');
+	await waitForSelector(
+		page,
+		'.stories[data-for-page="show"][data-loaded="true"]',
+	);
 	await Bun.sleep(300);
 	await setOffline(page, true);
 	await page.reload();
@@ -178,13 +184,14 @@ export async function checkCustomListsAndSwipe(page, base) {
 	await waitForSelector(page, ".dashboard");
 	await waitForSelector(page, ".settings-link");
 	await page.click(".dot-gh");
-	await Bun.sleep(800);
-	assert.ok(
-		(await page.evaluate("document.querySelector('.dashboard').scrollLeft")) >
-			0,
-		"swipe dot should scroll the dashboard",
+	await waitFor(page, "document.querySelector('.dashboard').scrollLeft > 0", {
+		timeout: 5000,
+	});
+	await waitFor(
+		page,
+		`document.querySelector('.dot-gh').getAttribute('aria-current') === 'true'`,
+		{ timeout: 5000 },
 	);
-	assert.equal(await attr(page, ".dot-gh", "aria-current"), "true");
 	// The next views clear the shared profile, which would abort a service
 	// worker registration still running here. Let it finish, then close.
 	await page.evaluate("navigator.serviceWorker.ready.then(() => true)");

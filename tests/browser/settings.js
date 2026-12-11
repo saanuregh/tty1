@@ -143,4 +143,56 @@ export async function checkSettings(page, base) {
 	assert.deepEqual(await order(), ["gh", "hn", "reddit"]);
 	await page.press("ArrowDown");
 	assert.deepEqual(await order(), ["hn", "gh", "reddit"]);
+
+	// Settings must scroll on short / mobile viewports.
+	await page.resize(390, 600);
+	const scrollResult = await page.evaluate(`(() => {
+		window.scrollTo(0, document.documentElement.scrollHeight);
+		return {
+			overflows: document.documentElement.scrollHeight > window.innerHeight,
+			scrolled: window.scrollY > 0,
+		};
+	})()`);
+	assert.deepEqual(scrollResult, { overflows: true, scrolled: true });
+	await page.resize(1280, 900);
+
+	// Select toggle deselects and reselects all languages.
+	await page.click('.select-toggle[data-target="lang"]');
+	assert.equal(
+		await page.evaluate(
+			"[...document.querySelectorAll('.lang-check')].some((c) => c.checked)",
+		),
+		false,
+	);
+	await page.click('.select-toggle[data-target="lang"]');
+	assert.equal(
+		await page.evaluate(
+			"[...document.querySelectorAll('.lang-check')].every((c) => c.checked)",
+		),
+		true,
+	);
+
+	// Share URL with lowercase langs checks matching checkboxes on /settings.
+	await goto(page, `${base}/?panels=hn,gh&langs=rust,go`);
+	await waitForSelector(page, ".dashboard");
+	assert.equal(await page.evaluate("window.location.search"), "");
+	assert.equal(await attr(page, ".dashboard", "data-visible"), "2");
+	await goto(page, `${base}/settings`);
+	await waitForSelector(page, ".settings-grid");
+	assert.deepEqual(
+		await page.evaluate(
+			"[...document.querySelectorAll('.lang-check:checked')].map((c) => c.value)",
+		),
+		["Rust", "Go"],
+	);
+
+	// Reset restores defaults.
+	await page.click(".reset-btn");
+	assert.equal(await page.evaluate("localStorage.getItem('tty1')"), null);
+	assert.equal(
+		await page.evaluate(
+			"[...document.querySelectorAll('.panel-toggle.active')].length",
+		),
+		3,
+	);
 }
