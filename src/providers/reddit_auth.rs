@@ -177,14 +177,17 @@ impl RedditSession {
                 ));
                 Ok(())
             }
-            Err(e) => match &mut self.token {
-                Some(token) if token.expires_at > now => {
-                    warn!(error = %error_chain(&e), "reddit: token renewal failed, keeping current token");
-                    token.postpone_renewal(now);
-                    Ok(())
+            Err(e) => {
+                let after = Instant::now();
+                match &mut self.token {
+                    Some(token) if token.expires_at > after => {
+                        warn!(error = %error_chain(&e), "reddit: token renewal failed, keeping current token");
+                        token.postpone_renewal(after);
+                        Ok(())
+                    }
+                    _ => Err(e),
                 }
-                _ => Err(e),
-            },
+            }
         }
     }
 

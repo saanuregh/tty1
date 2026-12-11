@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use axum::body::Body;
-use axum::http::header::{CACHE_CONTROL, COOKIE, ETAG, IF_NONE_MATCH, VARY};
+use axum::http::header::{ACCEPT_ENCODING, CACHE_CONTROL, COOKIE, ETAG, IF_NONE_MATCH, VARY};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use bytes::Bytes;
@@ -66,18 +66,29 @@ fn pick<'a>(
     (None, false)
 }
 
+const VIEW_QUERY_KEYS: &[&str] = &["hn", "period", "lang", "sub"];
+const VIEW_COOKIE_KEYS: &[&str] = &["tty1_hn", "tty1_period", "tty1_lang", "tty1_sub"];
+
 /// First value wins for repeated keys, so a hand-edited or doubled query
-/// parameter cannot turn the dashboard into a 400.
+/// parameter cannot turn the dashboard into a 400. Only known view keys are
+/// stored so arbitrary query params cannot allocate unboundedly.
 pub(super) fn parse_query(raw: Option<&str>) -> HashMap<String, String> {
     let mut query = HashMap::new();
     for (name, value) in form_urlencoded::parse(raw.unwrap_or("").as_bytes()) {
-        if !name.is_empty() {
+        if VIEW_QUERY_KEYS.contains(&name.as_ref()) {
             query
                 .entry(name.into_owned())
                 .or_insert_with(|| value.into_owned());
         }
     }
     query
+}
+
+/// Looks up a single query parameter without allocating a map. First value wins.
+pub(super) fn query_param(raw: Option<&str>, key: &str) -> Option<String> {
+    form_urlencoded::parse(raw?.as_bytes())
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.into_owned())
 }
 
 pub(super) fn parse_cookies(headers: &HeaderMap) -> HashMap<String, String> {
@@ -90,8 +101,12 @@ pub(super) fn parse_cookies(headers: &HeaderMap) -> HashMap<String, String> {
             let Some((name, raw)) = pair.trim().split_once('=') else {
                 continue;
             };
+            let name = name.trim();
+            if !VIEW_COOKIE_KEYS.contains(&name) {
+                continue;
+            }
             let value = percent_encoding::percent_decode_str(raw.trim()).decode_utf8_lossy();
-            cookies.insert(name.trim().to_string(), value.into_owned());
+            cookies.insert(name.to_string(), value.into_owned());
         }
     }
     cookies
@@ -169,11 +184,24 @@ fn preferred_encoding(accept: &str) -> Option<&'static str> {
 }
 
 pub(super) fn accepted_encoding(headers: &HeaderMap) -> Option<&'static str> {
-    let accept = headers
-        .get("accept-encoding")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-    preferred_encoding(accept)
+    let mut values = headers
+        .get_all(ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok());
+    let first = values.next()?;
+    if let Some(second) = values.next() {
+        let mut combined = String::with_capacity(first.len() + 2 + second.len());
+        combined.push_str(first);
+        combined.push_str(", ");
+        combined.push_str(second);
+        for extra in values {
+            combined.push_str(", ");
+            combined.push_str(extra);
+        }
+        preferred_encoding(&combined)
+    } else {
+        preferred_encoding(first)
+    }
 }
 
 /// Picks the pre-compressed copy the request accepts, with its `Content-Encoding`.

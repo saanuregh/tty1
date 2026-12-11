@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::client::Client;
 use futures_util::stream::{self, StreamExt};
@@ -14,30 +14,67 @@ pub type HnPages = HashMap<String, Vec<HnStory>>;
 /// A fetch cycle's result before the merge.
 pub type HnFetch = HashMap<String, Result<Vec<HnStory>, FetchError>>;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct HnStory {
+    id: u64,
+    pub title: String,
+    pub url: Option<String>,
+    pub hn_url: String,
+    pub score: u32,
+    pub author: String,
+    pub created_at: u64,
+    pub comment_count: u32,
+    pub domain: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct HnApiItem {
     #[serde(default)]
     id: u64,
     #[serde(default)]
-    pub title: String,
+    title: String,
     #[serde(default)]
-    pub url: Option<String>,
-    #[serde(skip)]
-    pub hn_url: String,
+    url: Option<String>,
     #[serde(default)]
-    pub score: u32,
-    #[serde(default, rename(deserialize = "by"))]
-    pub author: String,
-    #[serde(default, rename(deserialize = "time"))]
-    pub created_at: u64,
+    score: u32,
+    #[serde(default, rename = "by")]
+    author: String,
+    #[serde(default, rename = "time")]
+    created_at: u64,
     #[serde(
         default,
-        rename(deserialize = "descendants"),
+        rename = "descendants",
         deserialize_with = "deserialize_comment_count"
     )]
-    pub comment_count: u32,
-    #[serde(default, skip_deserializing)]
-    pub domain: Option<String>,
+    comment_count: u32,
+    #[serde(default)]
+    deleted: bool,
+    #[serde(default)]
+    dead: bool,
+}
+
+impl HnApiItem {
+    fn into_story(self) -> Option<HnStory> {
+        if self.deleted || self.dead || self.title.is_empty() {
+            return None;
+        }
+        let domain = self
+            .url
+            .as_deref()
+            .and_then(extract_domain)
+            .map(String::from);
+        Some(HnStory {
+            hn_url: format!("https://news.ycombinator.com/item?id={}", self.id),
+            id: self.id,
+            title: self.title,
+            url: self.url,
+            score: self.score,
+            author: self.author,
+            created_at: self.created_at,
+            comment_count: self.comment_count,
+            domain,
+        })
+    }
 }
 
 impl HnStory {
@@ -116,7 +153,7 @@ fn deserialize_comment_count<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u
 }
 
 /// Per-page errors are returned so the caller can keep that page's previous
-/// data.
+/// data. Fetches all ID lists first and deduplicates overlapping stories.
 pub async fn fetch_all_pages(client: &Client, count: usize) -> HnFetch {
     tracing::info!(
         pages = config::HN_PAGES.len(),
@@ -124,16 +161,59 @@ pub async fn fetch_all_pages(client: &Client, count: usize) -> HnFetch {
         "hackernews: fetching"
     );
 
-    let futs: Vec<_> = config::HN_PAGES
-        .iter()
-        .map(|&(name, endpoint)| async move {
-            (name.to_string(), fetch_page(client, endpoint, count).await)
-        })
-        .collect();
+    let id_futs: Vec<_> =
+        config::HN_PAGES
+            .iter()
+            .map(|&(name, endpoint)| async move {
+                (name, fetch_page_ids(client, endpoint, count).await)
+            })
+            .collect();
+    let page_ids = futures_util::future::join_all(id_futs).await;
 
-    futures_util::future::join_all(futs)
-        .await
+    let mut seen = HashSet::new();
+    let mut unique_ids = Vec::new();
+    for (_, result) in &page_ids {
+        if let Ok(ids) = result {
+            for &id in ids {
+                if seen.insert(id) {
+                    unique_ids.push(id);
+                }
+            }
+        }
+    }
+
+    let stories_by_id: HashMap<u64, HnStory> = stream::iter(unique_ids)
+        .map(|id| {
+            let client = client.clone();
+            async move {
+                let url = format!("{}/item/{id}.json", config::HN_API_BASE);
+                match fetch_item(&client, &url).await {
+                    Ok(Some(story)) => Some((id, story)),
+                    Ok(None) => None,
+                    Err(e) => {
+                        warn!("hn item {id}: {e}");
+                        None
+                    }
+                }
+            }
+        })
+        .buffered(config::HN_CONCURRENT_FETCHES)
+        .filter_map(|s| async { s })
+        .collect()
+        .await;
+
+    page_ids
         .into_iter()
+        .map(|(name, result)| {
+            let page = result.and_then(|ids| {
+                let stories: Vec<HnStory> = ids
+                    .into_iter()
+                    .filter_map(|id| stories_by_id.get(&id).cloned())
+                    .collect();
+                finalize_page(stories)
+            });
+            (name.to_string(), page)
+        })
         .collect()
 }
 
@@ -146,56 +226,45 @@ fn finalize_page(stories: Vec<HnStory>) -> Result<Vec<HnStory>, FetchError> {
     Ok(stories)
 }
 
-async fn fetch_page(
+async fn fetch_page_ids(
     client: &Client,
     endpoint: &str,
     count: usize,
-) -> Result<Vec<HnStory>, FetchError> {
+) -> Result<Vec<u64>, FetchError> {
     let url = format!("{}/{endpoint}.json", config::HN_API_BASE);
-    let ids: Vec<u64> = client.get(&url).send().await?.json().await?;
+    let mut ids: Vec<u64> = client
+        .get(&url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     if ids.is_empty() {
         warn!(endpoint, "hn index returned no ids");
         return Err(FetchError::EmptyPage);
     }
-
-    let stories: Vec<HnStory> = stream::iter(ids.into_iter().take(count))
-        .map(|id| {
-            let client = client.clone();
-            async move {
-                let url = format!("{}/item/{id}.json", config::HN_API_BASE);
-                fetch_item(&client, &url)
-                    .await
-                    .map_err(|e| warn!("hn item {id}: {e}"))
-                    .ok()
-            }
-        })
-        .buffered(config::HN_CONCURRENT_FETCHES)
-        .filter_map(|s| async { s })
-        .collect()
-        .await;
-
-    finalize_page(stories)
+    ids.truncate(count);
+    Ok(ids)
 }
 
-async fn fetch_item(client: &Client, url: &str) -> Result<HnStory, FetchError> {
-    let mut story: HnStory = client.get(url).send().await?.json().await?;
-    story.hn_url = format!("https://news.ycombinator.com/item?id={}", story.id);
-    story.domain = story
-        .url
-        .as_deref()
-        .and_then(extract_domain)
-        .map(String::from);
-    Ok(story)
+async fn fetch_item(client: &Client, url: &str) -> Result<Option<HnStory>, FetchError> {
+    let item: HnApiItem = client
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(item.into_story())
 }
 
 /// Strips any "www." prefix.
 fn extract_domain(url: &str) -> Option<&str> {
     let after_scheme = url.split_once("://")?.1;
-    let host = after_scheme
-        .split_once('/')
-        .map_or(after_scheme, |(h, _)| h);
+    let host = after_scheme.split(['/', '?', '#']).next()?;
     let host = host.split_once(':').map_or(host, |(h, _)| h);
-    Some(host.strip_prefix("www.").unwrap_or(host))
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    (!host.is_empty()).then_some(host)
 }
 
 #[cfg(test)]
@@ -260,5 +329,32 @@ mod tests {
             finalize_page(Vec::new()),
             Err(FetchError::EmptyPage)
         ));
+    }
+
+    #[test]
+    fn deleted_dead_and_untitled_items_are_filtered() {
+        let deleted: HnApiItem = serde_json::from_str(r#"{"id":1,"deleted":true}"#).unwrap();
+        assert!(deleted.into_story().is_none());
+
+        let dead: HnApiItem =
+            serde_json::from_str(r#"{"id":2,"title":"spam","dead":true}"#).unwrap();
+        assert!(dead.into_story().is_none());
+
+        let blank: HnApiItem = serde_json::from_str(r#"{"id":3}"#).unwrap();
+        assert!(blank.into_story().is_none());
+    }
+
+    #[test]
+    fn extract_domain_strips_query_hash_port_and_empty() {
+        assert_eq!(
+            extract_domain("https://www.example.com?ref=hn"),
+            Some("example.com")
+        );
+        assert_eq!(
+            extract_domain("https://example.com#top"),
+            Some("example.com")
+        );
+        assert_eq!(extract_domain("https://www."), None);
+        assert_eq!(extract_domain("https:///path"), None);
     }
 }

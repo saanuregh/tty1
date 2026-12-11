@@ -95,8 +95,32 @@ fn mask_credentials(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.to_string();
     };
-    let Some((_, host)) = rest.split_once('@') else {
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, suffix) = rest.split_at(authority_end);
+    let Some((_, host)) = authority.rsplit_once('@') else {
         return url.to_string();
     };
-    format!("{scheme}://***@{host}")
+    format!("{scheme}://***@{host}{suffix}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mask_credentials_handles_at_in_password_and_suffix() {
+        assert_eq!(
+            mask_credentials("http://user:p@ss@word@proxy:8080/path?x=a@b"),
+            "http://***@proxy:8080/path?x=a@b"
+        );
+        assert_eq!(
+            mask_credentials("socks5h://user:pass@127.0.0.1:1080"),
+            "socks5h://***@127.0.0.1:1080"
+        );
+        assert_eq!(
+            mask_credentials("http://proxy:8080/?email=a@b"),
+            "http://proxy:8080/?email=a@b"
+        );
+        assert_eq!(mask_credentials("no-scheme"), "no-scheme");
+    }
 }

@@ -89,7 +89,7 @@ pub async fn fetch_all_trending(client: &Client, periods: &[&str]) -> GhFetch {
 fn parse_num(s: &str) -> u64 {
     s.bytes().fold(0u64, |acc, b| {
         if b.is_ascii_digit() {
-            acc * 10 + (b - b'0') as u64
+            acc.saturating_mul(10).saturating_add((b - b'0') as u64)
         } else {
             acc
         }
@@ -150,6 +150,9 @@ fn parse_trending_html(html: &str) -> Result<Vec<TrendingRepo>, FetchError> {
             .attribute("href")
             .map(|a| a.value())
             .unwrap_or_default();
+        if !href.starts_with('/') || href.starts_with("//") {
+            continue;
+        }
         let Some((author, name)) = href.trim_matches('/').split_once('/') else {
             continue;
         };
@@ -169,7 +172,9 @@ fn parse_trending_html(html: &str) -> Result<Vec<TrendingRepo>, FetchError> {
             e.is("span") && has_class(e, "repo-language-color")
         })
         .and_then(|e| e.attribute("style"))
-        .and_then(|a| a.value().strip_prefix("background-color: "))
+        .and_then(|a| a.value().strip_prefix("background-color:"))
+        .map(|s| s.trim().trim_end_matches(';').trim())
+        .filter(|s| !s.is_empty())
         .map(String::from);
 
         // Stars, then forks.
@@ -290,5 +295,23 @@ mod tests {
         assert_eq!(repos[0].stars, 1234);
         assert_eq!(repos[0].forks, 56);
         assert_eq!(repos[0].period_stars, "5 stars today");
+    }
+
+    #[test]
+    fn rejects_non_path_repo_href_and_handles_color_semicolon() {
+        let html = r##"
+            <article class="Box-row">
+                <h2><a href="//evil.example/a/b">evil</a></h2>
+            </article>
+            <article class="Box-row">
+                <h2><a href="/alice/tty1">alice / tty1</a></h2>
+                <span class="repo-language-color" style="background-color:#dea584;"></span>
+            </article>
+        "##;
+        let repos = parse_trending_html(html).unwrap();
+        assert_eq!(repos.len(), 1);
+        assert_eq!(repos[0].url, "https://github.com/alice/tty1");
+        assert_eq!(repos[0].language_color.as_deref(), Some("#dea584"));
+        assert_eq!(parse_num("99999999999999999999999999"), u64::MAX);
     }
 }

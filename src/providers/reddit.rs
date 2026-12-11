@@ -34,7 +34,7 @@ pub struct RedditPost {
     pub domain: String,
     #[serde(default)]
     pub is_self: bool,
-    #[serde(default, skip_serializing)]
+    #[serde(default)]
     pub stickied: bool,
 }
 
@@ -219,10 +219,13 @@ fn rate_limit_pause(
     reset_secs: Option<u64>,
     rng: &mut fastrand::Rng,
 ) -> Option<Duration> {
-    if remaining? > config::REDDIT_RATE_LIMIT_LOW {
+    let remaining = remaining?;
+    if !remaining.is_finite() || remaining > config::REDDIT_RATE_LIMIT_LOW {
         return None;
     }
-    let secs = reset_secs.unwrap_or(config::REDDIT_RATE_LIMIT_MAX_PAUSE_SECS) + rng.u64(1..=5);
+    let secs = reset_secs
+        .unwrap_or(config::REDDIT_RATE_LIMIT_MAX_PAUSE_SECS)
+        .saturating_add(rng.u64(1..=5));
     Some(Duration::from_secs(
         secs.min(config::REDDIT_RATE_LIMIT_MAX_PAUSE_SECS),
     ))

@@ -106,7 +106,9 @@ fn page_response(snapshot: &HtmlSnapshot, headers: &HeaderMap, personalized: boo
         format!("public, max-age={max_age}")
     };
 
-    if let Some(r) = not_modified(headers, &snapshot.etag, &cache_control, VARY_PAGE) {
+    if !snapshot.is_loading
+        && let Some(r) = not_modified(headers, &snapshot.etag, &cache_control, VARY_PAGE)
+    {
         return r;
     }
 

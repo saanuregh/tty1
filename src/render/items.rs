@@ -9,8 +9,9 @@ use crate::providers::reddit::{RedditFeed, RedditPost};
 
 fn safe_http_url(url: &str) -> Option<&str> {
     let url = url.trim();
-    let scheme = url.split_once(':')?.0;
-    (matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
+    let (scheme, rest) = url.split_once("://")?;
+    (!rest.is_empty()
+        && (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
         && !url.chars().any(char::is_control))
     .then_some(url)
 }
@@ -67,9 +68,10 @@ fn count(prefix: &str, n: u64, suffix: &str) -> Markup {
 }
 
 fn render_gh_repo(repo: &TrendingRepo) -> Markup {
+    let repo_url = safe_http_url(&repo.url).unwrap_or("#");
     html! {
         span.repo-title {
-            a href=(repo.url) target="_blank" rel="noopener" {
+            a href=(repo_url) target="_blank" rel="noopener" {
                 span.repo-author { (&repo.author) "/" }
                 (&repo.name)
             }
@@ -475,5 +477,23 @@ mod tests {
             reddit.contains(r#"<span class="reddit-sub">r/../x</span>"#),
             "{reddit}"
         );
+    }
+
+    #[test]
+    fn safe_http_url_requires_scheme_separator_and_guards_gh_repo() {
+        assert_eq!(safe_http_url("https:relative"), None);
+        assert_eq!(safe_http_url("https://"), None);
+        assert_eq!(
+            safe_http_url("HTTPS://example.com/a"),
+            Some("HTTPS://example.com/a")
+        );
+
+        let unsafe_repo = TrendingRepo {
+            url: "javascript:alert(1)".into(),
+            ..repo()
+        };
+        let gh = render_gh_custom_fragment(&[unsafe_repo], 1, AGE).into_string();
+        assert!(gh.contains(r##"href="#""##), "{gh}");
+        assert!(!gh.contains("javascript:"), "{gh}");
     }
 }

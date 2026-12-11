@@ -19,6 +19,12 @@ use crate::state::StateStore;
 /// overwrites another's update. Never held across an await.
 static SNAPSHOT_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+fn lock_writes() -> std::sync::MutexGuard<'static, ()> {
+    SNAPSHOT_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
 /// HN's API is fast and unlimited, so it refreshes far more often than GitHub.
 pub async fn run_hn_scraper(
     data: SharedData,
@@ -89,6 +95,7 @@ pub async fn run_reddit_scraper(
         None => RedditSession::new(),
     };
     let interval = Duration::from_secs(config::REDDIT_SCRAPE_INTERVAL_SECS);
+    wait_for_first_cycle("reddit", data.load().reddit_fetched, interval).await;
     loop {
         if fetch_and_update_reddit(&data, &client, &mut session, &store).await {
             rebuild_snapshots(&data, &html, &fragments).await;
@@ -102,7 +109,11 @@ pub async fn run_reddit_scraper(
 /// Restored data is still fresh, so the first cycle waits out the rest of its
 /// interval.
 async fn wait_for_first_cycle(provider: &str, fetched: i64, interval: Duration) {
-    let wait = remaining(fetched, interval, unix_now());
+    let now = unix_now();
+    if due(fetched, interval, now) {
+        return;
+    }
+    let wait = remaining(fetched, interval, now);
     if !wait.is_zero() {
         tracing::info!(
             provider,
@@ -129,17 +140,22 @@ fn due(since: i64, interval: Duration, now: i64) -> bool {
 /// `interval` ± `jitter_secs`, uniform.
 fn jittered_interval(interval: Duration, jitter_secs: u64) -> Duration {
     let jitter = Duration::from_secs(fastrand::u64(0..=jitter_secs * 2));
-    interval - Duration::from_secs(jitter_secs) + jitter
+    interval.saturating_sub(Duration::from_secs(jitter_secs)) + jitter
 }
 
 /// Re-renders the shell every minute so server-rendered relative times stay
 /// fresh for no-JS and first-paint clients. Fragments are immutable per data
 /// version; the browser refreshes their times.
-pub async fn run_html_refresher(data: SharedData, html: SharedHtml, interval: Duration) {
+pub async fn run_html_refresher(
+    data: SharedData,
+    html: SharedHtml,
+    fragments: SharedFragments,
+    interval: Duration,
+) {
     loop {
         tokio::time::sleep(interval).await;
         if data.load().last_fetched > 0 {
-            rebuild_shell(&data, &html).await;
+            rebuild_shell(&data, &html, &fragments).await;
         }
     }
 }
@@ -165,9 +181,7 @@ async fn rebuild_snapshots(data: &SharedData, html: &SharedHtml, fragments: &Sha
                 fragments = fragments_snapshot.fragments.len(),
                 "html and fragments rendered"
             );
-            let _write = SNAPSHOT_WRITE_LOCK
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let _write = lock_writes();
             if !Arc::ptr_eq(&data.load_full(), &check) {
                 tracing::debug!("snapshots superseded, keeping newer data");
                 return;
@@ -177,9 +191,7 @@ async fn rebuild_snapshots(data: &SharedData, html: &SharedHtml, fragments: &Sha
         }
         Ok((fragments_snapshot, None)) => {
             tracing::error!("failed to build HTML snapshot, keeping previous");
-            let _write = SNAPSHOT_WRITE_LOCK
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let _write = lock_writes();
             if Arc::ptr_eq(&data.load_full(), &check) {
                 fragments.store(Arc::new(fragments_snapshot));
             }
@@ -191,8 +203,8 @@ async fn rebuild_snapshots(data: &SharedData, html: &SharedHtml, fragments: &Sha
 }
 
 /// Fragments are immutable per data version, so only the shell needs new
-/// relative times.
-async fn rebuild_shell(data: &SharedData, html: &SharedHtml) {
+/// relative times. Never stores a shell ahead of the fragment store.
+async fn rebuild_shell(data: &SharedData, html: &SharedHtml, fragments: &SharedFragments) {
     let snap = data.load_full();
     let check = snap.clone();
     let start = Instant::now();
@@ -202,10 +214,12 @@ async fn rebuild_shell(data: &SharedData, html: &SharedHtml) {
     {
         Ok(Some(new_html)) => {
             tracing::debug!(elapsed_ms = start.elapsed().as_millis(), "html rendered");
-            let _write = SNAPSHOT_WRITE_LOCK
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if Arc::ptr_eq(&data.load_full(), &check) {
+            let _write = lock_writes();
+            let current_fragments = fragments.load();
+            let fragments_ready = Provider::ALL
+                .iter()
+                .all(|&p| current_fragments.version(p) == p.version(&check));
+            if Arc::ptr_eq(&data.load_full(), &check) && fragments_ready {
                 html.store(Arc::new(new_html));
             }
         }
@@ -225,16 +239,27 @@ fn next_fetched(current: i64) -> i64 {
     }
 }
 
+fn commit_snapshot(
+    data: &SharedData,
+    next: Arc<DataSnapshot>,
+    store: &StateStore,
+    provider: Provider,
+) {
+    data.store(next.clone());
+    store.save_feed(&next);
+    warn_stale(&next, provider);
+}
+
 fn publish_hn(data: &SharedData, fresh: hackernews::HnFetch, store: &StateStore) -> bool {
-    let _write = SNAPSHOT_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let _write = lock_writes();
     let current = data.load();
     let fresh_lists = ok_keys(&fresh, |page| hn_key(page));
     let (hn_pages, hn_ok) = merge_keyed(fresh, &current.hn_pages, "hn");
 
-    if !hn_pages.is_empty() && hn_ok == 0 {
-        tracing::error!(provider = "hn", keys = hn_pages.len(), "every key failed");
+    if hn_ok == 0 {
+        if !hn_pages.is_empty() {
+            tracing::error!(provider = "hn", keys = hn_pages.len(), "every key failed");
+        }
         return false;
     }
 
@@ -254,29 +279,27 @@ fn publish_hn(data: &SharedData, fresh: hackernews::HnFetch, store: &StateStore)
         reddit_fetched: current.reddit_fetched,
         gh_full_fetched: current.gh_full_fetched,
         last_fetched,
-        list_fetched: list_age::stamp(&current.list_fetched, fresh_lists, last_fetched),
+        list_fetched: list_age::stamp(&current.list_fetched, fresh_lists, last_fetched, false),
     });
-    data.store(next.clone());
-    store.save_feed(&next);
-    warn_stale(&next, Provider::Hn);
-    hn_ok > 0
+    commit_snapshot(data, next, store, Provider::Hn);
+    true
 }
 
 /// `full` means this cycle fetched every period, which restarts the slow-period timer.
 fn publish_gh(data: &SharedData, fresh: github::GhFetch, full: bool, store: &StateStore) -> bool {
-    let _write = SNAPSHOT_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let _write = lock_writes();
     let current = data.load();
     let fresh_lists = ok_keys(&fresh, |(period, language)| gh_key(period, language));
     let (gh_trending, gh_ok) = merge_github(fresh, &current.gh_trending);
 
-    if !gh_trending.is_empty() && gh_ok == 0 {
-        tracing::error!(
-            provider = "github",
-            keys = gh_trending.len(),
-            "every key failed"
-        );
+    if gh_ok == 0 {
+        if !gh_trending.is_empty() {
+            tracing::error!(
+                provider = "github",
+                keys = gh_trending.len(),
+                "every key failed"
+            );
+        }
         return false;
     }
 
@@ -300,12 +323,10 @@ fn publish_gh(data: &SharedData, fresh: github::GhFetch, full: bool, store: &Sta
             current.gh_full_fetched
         },
         last_fetched,
-        list_fetched: list_age::stamp(&current.list_fetched, fresh_lists, last_fetched),
+        list_fetched: list_age::stamp(&current.list_fetched, fresh_lists, last_fetched, false),
     });
-    data.store(next.clone());
-    store.save_feed(&next);
-    warn_stale(&next, Provider::Gh);
-    gh_ok > 0
+    commit_snapshot(data, next, store, Provider::Gh);
+    true
 }
 
 async fn fetch_and_update_reddit(
@@ -318,11 +339,19 @@ async fn fetch_and_update_reddit(
 
     let subreddits = reddit::plan_cycle(&data.load().reddit_feed, &mut fastrand::Rng::new());
     let fresh = reddit::fetch_reddit_feed(client, session, &subreddits).await;
-    let requested = fresh.len();
+    let updated = publish_reddit(data, fresh, start.elapsed(), store);
+    store.save_reddit_session(session);
+    updated
+}
 
-    let _write = SNAPSHOT_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+fn publish_reddit(
+    data: &SharedData,
+    fresh: reddit::RedditFetch,
+    elapsed: Duration,
+    store: &StateStore,
+) -> bool {
+    let requested = fresh.len();
+    let _write = lock_writes();
     let current = data.load();
     let fresh_lists = ok_keys(&fresh, |sub: &String| reddit_key(sub));
 
@@ -337,13 +366,11 @@ async fn fetch_and_update_reddit(
         reddit_fresh = reddit_ok,
         reddit_failed = requested - reddit_ok,
         reddit_skipped = config::REDDIT_SUBREDDITS.len() - requested,
-        elapsed_secs = start.elapsed().as_secs(),
+        elapsed_secs = elapsed.as_secs(),
         "reddit cache updated"
     );
 
     if reddit_ok == 0 {
-        drop(_write);
-        store.save_reddit_session(session);
         return false;
     }
     let last_fetched = next_fetched(current.last_fetched);
@@ -357,13 +384,9 @@ async fn fetch_and_update_reddit(
         reddit_fetched: last_fetched,
         gh_full_fetched: current.gh_full_fetched,
         last_fetched,
-        list_fetched: list_age::stamp(&current.list_fetched, fresh_lists, last_fetched),
+        list_fetched: list_age::stamp(&current.list_fetched, fresh_lists, last_fetched, true),
     });
-    data.store(next.clone());
-    store.save_feed(&next);
-    warn_stale(&next, Provider::Reddit);
-    drop(_write);
-    store.save_reddit_session(session);
+    commit_snapshot(data, next, store, Provider::Reddit);
     true
 }
 
@@ -371,8 +394,9 @@ async fn fetch_and_update_reddit(
 /// failing or being skipped shows in the logs, not only as a badge.
 fn warn_stale(data: &DataSnapshot, provider: Provider) {
     let now = unix_now();
-    let stale: Vec<String> = list_age::fetched_list_keys()
-        .into_iter()
+    let stale: Vec<&str> = list_age::fetched_list_keys()
+        .iter()
+        .map(String::as_str)
         .filter(|key| provider.owns_key(key) && list_age::list_age(data, key).is_stale(now))
         .collect();
     if !stale.is_empty() {

@@ -64,7 +64,6 @@ async fn serve() {
         .init();
 
     let store = state::StateStore::from_config();
-    let shutdown_store = store.clone();
     let data = cache::new_shared_data(store.load_feed());
     let fragments = cache::new_shared_fragments(&data);
     let html = cache::new_shared_html(&data);
@@ -107,6 +106,7 @@ async fn serve() {
     workers.push(tokio::spawn(worker::run_html_refresher(
         data.clone(),
         html.clone(),
+        fragments.clone(),
         Duration::from_secs(config::HTML_REFRESH_SECS),
     )));
 
@@ -132,7 +132,7 @@ async fn serve() {
     for worker in workers {
         let _ = worker.await;
     }
-    shutdown_store.flush();
+    store.flush();
 }
 
 async fn shutdown_signal() {
