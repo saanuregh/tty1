@@ -203,10 +203,8 @@ impl FragmentSnapshot {
     /// reuses the rest. Comparing versions also catches up a provider whose
     /// rebuild was superseded by another provider's publish.
     pub fn update(previous: &FragmentSnapshot, data: &DataSnapshot) -> Self {
-        let mut stale = [false; 3];
-        for provider in Provider::ALL {
-            stale[provider.index()] = previous.version(provider) != provider.version(data);
-        }
+        let stale =
+            Provider::ALL.map(|provider| previous.version(provider) != provider.version(data));
         let mut fragments = HashMap::with_capacity(previous.fragments.len());
         for (key, fragment) in &previous.fragments {
             let is_stale = Provider::of_key(key).is_some_and(|p| stale[p.index()]);
@@ -248,15 +246,16 @@ fn render_provider(
     match provider {
         Provider::Hn => {
             for &(name, _) in config::HN_PAGES {
+                let key = hn_key(name);
                 let html = render::render_hn_fragment(
                     name,
                     data.hn_pages.get(name).map(Vec::as_slice),
                     attr_version,
-                    list_age(data, &hn_key(name)),
+                    list_age(data, &key),
                     now,
                 )
                 .into_string();
-                insert_fragment(fragments, hn_key(name), html, version, zstd.as_deref_mut());
+                insert_fragment(fragments, key, html, version, zstd.as_deref_mut());
             }
         }
         Provider::Gh => {
@@ -266,19 +265,20 @@ fn render_provider(
                     .map(|&(name, _)| name.to_lowercase())
                     .chain(std::iter::once(config::FILTER_ALL.to_string()));
                 for lang in langs {
+                    let key = gh_key(period, &lang);
                     let Some(markup) = render::render_gh_fragment(
                         &data.gh_trending,
                         period,
                         &lang,
                         attr_version,
-                        list_age(data, &gh_key(period, &lang)),
+                        list_age(data, &key),
                     ) else {
                         tracing::warn!(period, lang, "fragment: unknown language");
                         continue;
                     };
                     insert_fragment(
                         fragments,
-                        gh_key(period, &lang),
+                        key,
                         markup.into_string(),
                         version,
                         zstd.as_deref_mut(),
@@ -290,21 +290,16 @@ fn render_provider(
             let subs = std::iter::once(config::FILTER_ALL)
                 .chain(config::REDDIT_SUBREDDITS.iter().copied());
             for sub in subs {
+                let key = reddit_key(sub);
                 let html = render::render_reddit_fragment(
                     &data.reddit_feed,
                     sub,
                     attr_version,
-                    list_age(data, &reddit_key(sub)),
+                    list_age(data, &key),
                     now,
                 )
                 .into_string();
-                insert_fragment(
-                    fragments,
-                    reddit_key(sub),
-                    html,
-                    version,
-                    zstd.as_deref_mut(),
-                );
+                insert_fragment(fragments, key, html, version, zstd.as_deref_mut());
             }
         }
     }

@@ -195,20 +195,16 @@ export function applyProfile(): void {
 				tab.appendChild(list);
 			}
 		} else {
-			if (hasMine) {
-				if (languageSelect.value === "mine") {
-					languageSelect.value = "all";
-					update((stored) => {
-						stored["lang-select"] = "all";
-					});
-				}
-				hasMine.remove();
-			} else if (profile["lang-select"] === "mine") {
+			if (
+				(hasMine && languageSelect.value === "mine") ||
+				(!hasMine && profile["lang-select"] === "mine")
+			) {
 				languageSelect.value = "all";
 				update((stored) => {
 					stored["lang-select"] = "all";
 				});
 			}
+			hasMine?.remove();
 			for (const list of $$('.repos[data-for-lang="mine"]')) list.remove();
 		}
 	}

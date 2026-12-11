@@ -163,14 +163,14 @@ export function refreshStaleNotes(): void {
 		if (panel.classList.contains("panel-hidden")) continue;
 		const scope =
 			panel.querySelector<HTMLElement>(".tab-content.active") ?? panel;
+		const firstList = scope.querySelector("ol");
 		let list: HTMLElement | null = null;
 		for (const candidate of scope.querySelectorAll<HTMLElement>(
 			"ol[data-fetched]",
 		)) {
 			if (
 				candidate.style.display === "block" ||
-				(candidate.style.display === "" &&
-					candidate === scope.querySelector("ol"))
+				(candidate.style.display === "" && candidate === firstList)
 			) {
 				list = candidate;
 				break;
