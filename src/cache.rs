@@ -17,9 +17,9 @@ use crate::render;
 use crate::render::View;
 
 pub struct DataSnapshot {
-    pub hn_pages: HnPages,
-    pub gh_trending: GhTrending,
-    pub reddit_feed: RedditFeed,
+    pub hn_pages: Arc<HnPages>,
+    pub gh_trending: Arc<GhTrending>,
+    pub reddit_feed: Arc<RedditFeed>,
     /// When each provider last published, in Unix seconds. 0 means never.
     pub hn_fetched: i64,
     pub gh_fetched: i64,
@@ -42,9 +42,9 @@ pub fn unix_now() -> i64 {
 impl DataSnapshot {
     pub fn empty() -> Self {
         Self {
-            hn_pages: HnPages::new(),
-            gh_trending: GhTrending::new(),
-            reddit_feed: RedditFeed::new(),
+            hn_pages: Arc::new(HnPages::new()),
+            gh_trending: Arc::new(GhTrending::new()),
+            reddit_feed: Arc::new(RedditFeed::new()),
             hn_fetched: 0,
             gh_fetched: 0,
             reddit_fetched: 0,
@@ -119,10 +119,16 @@ pub struct HtmlSnapshot {
 impl HtmlSnapshot {
     pub fn from_data(data: &DataSnapshot, view: &View) -> Option<Self> {
         let view = view.clone().normalized();
-        let html = render::render_page(data, &view);
-        let version = data.last_fetched;
         let time_bucket = unix_now() / config::HTML_REFRESH_SECS as i64;
-        let etag = weak_etag(version, &view, time_bucket);
+        Self::from_normalized_at(data, &view, time_bucket)
+    }
+
+    /// Renders an already-normalized `view` for `time_bucket` so callers do not
+    /// normalize twice or drift across a minute boundary.
+    pub fn from_normalized_at(data: &DataSnapshot, view: &View, time_bucket: i64) -> Option<Self> {
+        let html = render::render_page(data, view);
+        let version = data.last_fetched;
+        let etag = weak_etag(version, view, time_bucket);
         Self::encode(html, config::HTML_REFRESH_SECS, false, version, etag)
     }
 
@@ -176,9 +182,16 @@ pub struct FragmentSnapshot {
 
 impl FragmentSnapshot {
     pub fn from_data(data: &DataSnapshot) -> Self {
-        let mut fragments = HashMap::new();
+        let mut fragments = HashMap::with_capacity(
+            config::HN_PAGES.len()
+                + config::GITHUB_PERIODS.len() * (config::GITHUB_LANGUAGES.len() + 1)
+                + config::REDDIT_SUBREDDITS.len()
+                + 1,
+        );
+        let mut zstd = zstd::bulk::Compressor::new(config::ZSTD_LEVEL).ok();
+        let now = unix_now().max(0) as u64;
         for provider in Provider::ALL {
-            render_provider(&mut fragments, data, provider);
+            render_provider(&mut fragments, data, provider, now, zstd.as_mut());
         }
         Self {
             fragments,
@@ -190,18 +203,23 @@ impl FragmentSnapshot {
     /// reuses the rest. Comparing versions also catches up a provider whose
     /// rebuild was superseded by another provider's publish.
     pub fn update(previous: &FragmentSnapshot, data: &DataSnapshot) -> Self {
-        let stale: Vec<Provider> = Provider::ALL
-            .into_iter()
-            .filter(|&provider| previous.version(provider) != provider.version(data))
-            .collect();
-        let mut fragments: HashMap<String, Arc<Fragment>> = previous
-            .fragments
-            .iter()
-            .filter(|(key, _)| !stale.iter().any(|provider| provider.owns_key(key)))
-            .map(|(key, fragment)| (key.clone(), fragment.clone()))
-            .collect();
-        for &provider in &stale {
-            render_provider(&mut fragments, data, provider);
+        let mut stale = [false; 3];
+        for provider in Provider::ALL {
+            stale[provider.index()] = previous.version(provider) != provider.version(data);
+        }
+        let mut fragments = HashMap::with_capacity(previous.fragments.len());
+        for (key, fragment) in &previous.fragments {
+            let is_stale = Provider::of_key(key).is_some_and(|p| stale[p.index()]);
+            if !is_stale {
+                fragments.insert(key.clone(), fragment.clone());
+            }
+        }
+        let mut zstd = zstd::bulk::Compressor::new(config::ZSTD_LEVEL).ok();
+        let now = unix_now().max(0) as u64;
+        for provider in Provider::ALL {
+            if stale[provider.index()] {
+                render_provider(&mut fragments, data, provider, now, zstd.as_mut());
+            }
         }
         Self {
             fragments,
@@ -222,6 +240,8 @@ fn render_provider(
     fragments: &mut HashMap<String, Arc<Fragment>>,
     data: &DataSnapshot,
     provider: Provider,
+    now: u64,
+    mut zstd: Option<&mut zstd::bulk::Compressor<'_>>,
 ) {
     let version = provider.version(data);
     let attr_version = version.max(0) as u64;
@@ -230,12 +250,13 @@ fn render_provider(
             for &(name, _) in config::HN_PAGES {
                 let html = render::render_hn_fragment(
                     name,
-                    data.hn_pages.get(name),
+                    data.hn_pages.get(name).map(Vec::as_slice),
                     attr_version,
                     list_age(data, &hn_key(name)),
+                    now,
                 )
                 .into_string();
-                insert_fragment(fragments, hn_key(name), html, version);
+                insert_fragment(fragments, hn_key(name), html, version, zstd.as_deref_mut());
             }
         }
         Provider::Gh => {
@@ -260,6 +281,7 @@ fn render_provider(
                         gh_key(period, &lang),
                         markup.into_string(),
                         version,
+                        zstd.as_deref_mut(),
                     );
                 }
             }
@@ -273,9 +295,16 @@ fn render_provider(
                     sub,
                     attr_version,
                     list_age(data, &reddit_key(sub)),
+                    now,
                 )
                 .into_string();
-                insert_fragment(fragments, reddit_key(sub), html, version);
+                insert_fragment(
+                    fragments,
+                    reddit_key(sub),
+                    html,
+                    version,
+                    zstd.as_deref_mut(),
+                );
             }
         }
     }
@@ -286,9 +315,10 @@ fn insert_fragment(
     key: String,
     html: String,
     version: i64,
+    zstd: Option<&mut zstd::bulk::Compressor<'_>>,
 ) {
     let etag = fragment_etag(version, &html);
-    let Some((html, gzip, zstd)) = encode_parts(html) else {
+    let Some((html, gzip, zstd)) = encode_parts_with(html, zstd) else {
         tracing::error!(key, "fragment: compression failed");
         return;
     };
@@ -340,12 +370,22 @@ pub fn encode_custom_fragment(
 }
 
 pub fn encode_parts(html: String) -> Option<(Bytes, Bytes, Bytes)> {
+    encode_parts_with(html, None)
+}
+
+fn encode_parts_with(
+    html: String,
+    zstd: Option<&mut zstd::bulk::Compressor<'_>>,
+) -> Option<(Bytes, Bytes, Bytes)> {
     let gzip = compress_gzip(html.as_bytes())
         .map_err(|e| tracing::error!(error = %e, "gzip compression failed"))
         .ok()?;
-    let zstd = compress_zstd(html.as_bytes())
-        .map_err(|e| tracing::error!(error = %e, "zstd compression failed"))
-        .ok()?;
+    let zstd = match zstd {
+        Some(compressor) => compressor.compress(html.as_bytes()),
+        None => compress_zstd(html.as_bytes()),
+    }
+    .map_err(|e| tracing::error!(error = %e, "zstd compression failed"))
+    .ok()?;
     Some((Bytes::from(html), Bytes::from(gzip), Bytes::from(zstd)))
 }
 
@@ -395,7 +435,10 @@ fn fragment_etag(version: i64, html: &str) -> String {
 }
 
 fn compress_gzip(data: &[u8]) -> std::io::Result<Vec<u8>> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::new(config::GZIP_LEVEL));
+    let mut encoder = GzEncoder::new(
+        Vec::with_capacity(data.len() / 2),
+        Compression::new(config::GZIP_LEVEL),
+    );
     encoder.write_all(data)?;
     encoder.finish()
 }

@@ -67,6 +67,8 @@ pub fn merge_github(
     current: &HashMap<(String, String), Vec<github::TrendingRepo>>,
 ) -> (HashMap<(String, String), Vec<github::TrendingRepo>>, usize) {
     let (mut merged, fresh_count) = merge_keyed(fresh, current, "github");
+    let expected = (config::GITHUB_LANGUAGES.len() + 1) * config::GITHUB_PERIODS.len();
+    merged.reserve(expected.saturating_sub(merged.len()));
     let languages = std::iter::once(config::FILTER_ALL)
         .chain(config::GITHUB_LANGUAGES.iter().map(|&(name, _)| name));
     for language in languages {
@@ -90,6 +92,7 @@ pub fn merge_reddit(
     configured: &[&str],
 ) -> (RedditFeed, usize) {
     let (mut merged, fresh_count) = merge_keyed(fresh, current, "reddit");
+    merged.reserve((configured.len() + 1).saturating_sub(merged.len()));
     for sub in configured {
         if let Entry::Vacant(slot) = merged.entry(sub.to_lowercase()) {
             let previous = current.get(slot.key()).cloned().unwrap_or_default();

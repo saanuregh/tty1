@@ -2,7 +2,7 @@ use maud::{Markup, PreEscaped, html};
 
 use super::items::{render_gh_fragment, render_hn_fragment, render_reddit_fragment};
 use super::shell::page_shell;
-use super::utils::{SEP, format_time_ago};
+use super::utils::{SEP, format_time_ago_at};
 use crate::cache::unix_now;
 use crate::cache::{DataSnapshot, Provider, gh_key, hn_key, reddit_key};
 use crate::config;
@@ -82,16 +82,16 @@ pub fn lang_display(value: &str) -> Option<&'static str> {
     }
     config::GITHUB_LANGUAGES
         .iter()
-        .find(|&&(name, _)| name.to_lowercase() == value)
+        .find(|&&(name, _)| name.eq_ignore_ascii_case(value))
         .map(|&(name, _)| name)
 }
 
 pub fn render_page(data: &DataSnapshot, view: &View) -> String {
-    let view = view.clone().normalized();
     let list_version = |provider: Provider| provider.version(data).max(0) as u64;
     // The stale note describes the list on screen; the client re-checks it on every
     // list switch, fragment swap, and time refresh.
     let now = unix_now();
+    let now_u64 = now.max(0) as u64;
     let age = |key: String| list_age(data, &key);
 
     page_shell(super::DASHBOARD_CSS, html! {
@@ -117,7 +117,7 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                         }
                     },
                 ))
-                (render_hn_pages(data, &view, list_version(Provider::Hn)))
+                (render_hn_pages(data, view, list_version(Provider::Hn), now_u64))
             }
             @let gh_age = age(gh_key(&view.period, &view.lang));
             section.panel.gh-panel aria-label="GitHub Trending" {
@@ -145,7 +145,8 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                         select.lang-select aria-label="Programming language" {
                             option value=(config::FILTER_ALL) selected[view.lang == config::FILTER_ALL] { (config::FILTER_ALL) }
                             @for &(name, _) in config::GITHUB_LANGUAGES {
-                                option value=(name.to_lowercase()) selected[name.to_lowercase() == view.lang] { (name) }
+                                @let lower = name.to_lowercase();
+                                option value=(lower) selected[name.eq_ignore_ascii_case(&view.lang)] { (name) }
                             }
                         }
                     },
@@ -155,7 +156,7 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                         .tab-content .active[period == view.period]
                             id=(format!("gh-{period}"))
                         {
-                            (render_gh_trending(data, period, &view, list_version(Provider::Gh)))
+                            (render_gh_trending(data, period, view, list_version(Provider::Gh)))
                         }
                     }
                 }
@@ -177,7 +178,7 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                         }
                     },
                 ))
-                (render_reddit_feed(data, &view, list_version(Provider::Reddit)))
+                (render_reddit_feed(data, view, list_version(Provider::Reddit), now_u64))
             }
         }
         nav.swipe-dots aria-label="Panel navigation" {
@@ -192,11 +193,11 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                     kbd { (key) } " " (action)
                 }
             }
-            span.offline-text hidden title="offline \u{00b7} showing cached content" { "offline" }
+            span.offline-text role="status" aria-live="polite" hidden title="offline \u{00b7} showing cached content" { "offline" }
             span.last-updated-label { "updated " }
             @for (index, provider) in Provider::ALL.into_iter().enumerate() {
                 @if index > 0 { span.sep { (SEP) } }
-                (provider_age(provider, provider.fetched(data)))
+                (provider_age(provider, provider.fetched(data), now_u64))
             }
             span.sep { (SEP) }
             a.settings-link href="/settings" { "settings" }
@@ -216,7 +217,7 @@ const KEY_HINTS: &[(&str, &str)] = &[
 
 /// One provider's age in the footer: when it last updated any list. `data-ts`
 /// doubles as the client's data version for that provider.
-fn provider_age(provider: Provider, fetched: i64) -> Markup {
+fn provider_age(provider: Provider, fetched: i64, now: u64) -> Markup {
     let (label, title) = match provider {
         Provider::Hn => (
             "HN",
@@ -245,7 +246,7 @@ fn provider_age(provider: Provider, fetched: i64) -> Markup {
     html! {
         span.provider-age data-provider=(provider.slug()) data-ts=(ts) title=(title) {
             (label) " "
-            time { @if ts == 0 { "never" } @else { (format_time_ago(ts)) } }
+            time { @if ts == 0 { "never" } @else { (format_time_ago_at(ts, now)) } }
         }
     }
 }
@@ -285,15 +286,19 @@ fn panel_header(
 /// rewrites it on every list switch, fragment swap, and time refresh.
 fn stale_note(age: ListAge, now: i64) -> Markup {
     let fetched = age.fetched.max(0) as u64;
+    let now_u64 = now.max(0) as u64;
     let title = if fetched == 0 {
         "Stale: never updated".to_string()
     } else {
-        format!("Stale: updated {} ago", format_time_ago(fetched))
+        format!(
+            "Stale: updated {} ago",
+            format_time_ago_at(fetched, now_u64)
+        )
     };
     html! {
         span.stale-text hidden[!age.is_stale(now)] title=(title) {
             "stale"
-            @if fetched > 0 { span.stale-age { " " (format_time_ago(fetched)) } }
+            @if fetched > 0 { span.stale-age { " " (format_time_ago_at(fetched, now_u64)) } }
         }
     }
 }
@@ -329,11 +334,11 @@ fn sub_order(view: &View) -> Vec<&'static str> {
     subs
 }
 
-fn render_hn_pages(data: &DataSnapshot, view: &View, version: u64) -> Markup {
+fn render_hn_pages(data: &DataSnapshot, view: &View, version: u64, now: u64) -> Markup {
     html! {
         @for name in hn_order(view) {
             @if name == view.hn {
-                (render_hn_fragment(name, data.hn_pages.get(name), version, list_age(data, &hn_key(name))))
+                (render_hn_fragment(name, data.hn_pages.get(name).map(Vec::as_slice), version, list_age(data, &hn_key(name)), now))
             } @else {
                 ol.stories data-for-page=(name) {}
             }
@@ -358,11 +363,11 @@ fn render_gh_placeholder(lang: &str) -> Markup {
     html! { ol.repos data-for-lang=(lang) {} }
 }
 
-fn render_reddit_feed(data: &DataSnapshot, view: &View, version: u64) -> Markup {
+fn render_reddit_feed(data: &DataSnapshot, view: &View, version: u64, now: u64) -> Markup {
     html! {
         @for sub in sub_order(view) {
             @if sub == view.sub {
-                (render_reddit_fragment(&data.reddit_feed, sub, version, list_age(data, &reddit_key(sub))))
+                (render_reddit_fragment(&data.reddit_feed, sub, version, list_age(data, &reddit_key(sub)), now))
             } @else {
                 ol.reddit-posts data-for-sub=(sub) {}
             }

@@ -2,8 +2,8 @@
 use std::path::PathBuf;
 
 pub const PAGE_TITLE: &str = "tty1";
-pub const DEFAULT_PORT: u16 = 3000;
-pub const DEFAULT_STATE_DIR: &str = "state";
+const DEFAULT_PORT: u16 = 3000;
+const DEFAULT_STATE_DIR: &str = "state";
 
 pub fn port() -> u16 {
     std::env::var("PORT")
@@ -18,22 +18,16 @@ pub fn log_filter() -> Option<String> {
 
 /// Proxy for Reddit requests only. Hacker News and GitHub always go direct.
 pub fn reddit_proxy() -> Option<String> {
-    proxy_from(std::env::var("REDDIT_PROXY").ok())
-}
-
-/// Split from `reddit_proxy` so it is testable without mutating process env.
-fn proxy_from(value: Option<String>) -> Option<String> {
-    value.filter(|s| !s.trim().is_empty())
+    std::env::var("REDDIT_PROXY")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
 }
 
 /// Directory holding the persisted snapshot and Reddit session. Optional: an
 /// unwritable path only costs a cold start, never a crash.
 pub fn state_dir() -> PathBuf {
-    state_dir_from(std::env::var("STATE_DIR").ok())
-}
-
-fn state_dir_from(value: Option<String>) -> PathBuf {
-    value
+    std::env::var("STATE_DIR")
+        .ok()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_STATE_DIR))

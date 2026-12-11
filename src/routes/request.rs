@@ -3,7 +3,10 @@
 use std::collections::HashMap;
 
 use axum::body::Body;
-use axum::http::header::{ACCEPT_ENCODING, CACHE_CONTROL, COOKIE, ETAG, IF_NONE_MATCH, VARY};
+use axum::http::header::{
+    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, COOKIE, ETAG, IF_NONE_MATCH,
+    REFRESH, VARY,
+};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use bytes::Bytes;
@@ -216,6 +219,33 @@ pub(super) fn negotiated_body(
         Some("gzip") => (gzip.clone(), Some("gzip")),
         _ => (html.clone(), None),
     }
+}
+
+/// Builds a negotiated `text/html` response with shared caching/encoding headers.
+pub(super) fn html_response(
+    body: Bytes,
+    encoding: Option<&'static str>,
+    etag: &str,
+    cache_control: &str,
+    vary: &str,
+    version: Option<i64>,
+    refresh_secs: Option<&str>,
+) -> Response {
+    let mut builder = Response::builder()
+        .header(VARY, vary)
+        .header(ETAG, etag)
+        .header(CACHE_CONTROL, cache_control)
+        .header(CONTENT_TYPE, "text/html; charset=utf-8");
+    if let Some(version) = version {
+        builder = builder.header(super::X_DATA_VERSION, version.to_string());
+    }
+    if let Some(enc) = encoding {
+        builder = builder.header(CONTENT_ENCODING, enc);
+    }
+    if let Some(secs) = refresh_secs {
+        builder = builder.header(REFRESH, secs);
+    }
+    builder.body(Body::from(body)).expect("valid response")
 }
 
 #[cfg(test)]

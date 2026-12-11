@@ -3,15 +3,15 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
-use axum::body::Body;
 use axum::extract::{RawQuery, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, REFRESH, VARY};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 
-use super::request::{negotiated_body, not_modified, parse_cookies, parse_query, select_view};
-use super::{BoundedCache, X_DATA_VERSION, try_render_slot};
+use super::request::{
+    html_response, negotiated_body, not_modified, parse_cookies, parse_query, select_view,
+};
+use super::{BoundedCache, try_render_slot};
 use crate::cache::unix_now;
 use crate::cache::{self, AppState, HtmlSnapshot};
 use crate::config;
@@ -73,7 +73,7 @@ pub(super) async fn index(
             // Tokio worker that fragment requests need.
             match tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                HtmlSnapshot::from_data(&data, &request_view)
+                HtmlSnapshot::from_normalized_at(&data, &request_view, time_bucket)
             })
             .await
             {
@@ -113,22 +113,15 @@ fn page_response(snapshot: &HtmlSnapshot, headers: &HeaderMap, personalized: boo
     }
 
     let (body, encoding) = negotiated_body(headers, &snapshot.html, &snapshot.gzip, &snapshot.zstd);
-
-    let mut builder = Response::builder()
-        .header(VARY, VARY_PAGE)
-        .header(ETAG, &*snapshot.etag)
-        .header(CACHE_CONTROL, &*cache_control)
-        .header(X_DATA_VERSION, snapshot.version.to_string())
-        .header(CONTENT_TYPE, "text/html; charset=utf-8");
-
-    if let Some(enc) = encoding {
-        builder = builder.header(CONTENT_ENCODING, enc);
-    }
-    // Only the loading page auto-refreshes; data pages would lose scroll and tab state.
-    if snapshot.is_loading {
-        builder = builder.header(REFRESH, &*max_age);
-    }
-    builder.body(Body::from(body)).expect("valid response")
+    html_response(
+        body,
+        encoding,
+        &snapshot.etag,
+        &cache_control,
+        VARY_PAGE,
+        Some(snapshot.version),
+        snapshot.is_loading.then_some(max_age.as_str()),
+    )
 }
 
 pub(super) async fn settings(headers: HeaderMap) -> Response {
@@ -139,13 +132,13 @@ pub(super) async fn settings(headers: HeaderMap) -> Response {
     }
     let page = &*SETTINGS_PAGE;
     let (body, encoding) = negotiated_body(&headers, &page.html, &page.gzip, &page.zstd);
-    let mut builder = Response::builder()
-        .header(CONTENT_TYPE, "text/html; charset=utf-8")
-        .header(VARY, "Accept-Encoding")
-        .header(ETAG, &SETTINGS_PAGE.etag)
-        .header(CACHE_CONTROL, "no-cache");
-    if let Some(enc) = encoding {
-        builder = builder.header(CONTENT_ENCODING, enc);
-    }
-    builder.body(Body::from(body)).expect("valid response")
+    html_response(
+        body,
+        encoding,
+        &SETTINGS_PAGE.etag,
+        "no-cache",
+        "Accept-Encoding",
+        None,
+        None,
+    )
 }

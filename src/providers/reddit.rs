@@ -38,10 +38,8 @@ pub struct RedditPost {
     pub stickied: bool,
 }
 
-/// Persisted mirror of `RedditPost`, whose serde skips `stickied`; a field
-/// added there must not silently vanish from the state file. Fields are
-/// already finalized (absolute permalink, lowercase subreddit), so restore
-/// skips `finalize`.
+/// Persisted mirror of `RedditPost`, whose fields are already finalized
+/// (absolute permalink, lowercase subreddit), so restore skips `finalize`.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct PersistedRedditPost {
     title: String,
@@ -57,6 +55,42 @@ pub(crate) struct PersistedRedditPost {
     stickied: bool,
 }
 
+/// Borrowed view of `RedditPost` with the exact same serialized shape as
+/// `PersistedRedditPost`, so state saves serialize without cloning every string.
+#[derive(Serialize)]
+pub(crate) struct PersistedRedditPostRef<'a> {
+    title: &'a str,
+    url: &'a str,
+    permalink: &'a str,
+    subreddit: &'a str,
+    score: i64,
+    author: &'a str,
+    created_at: f64,
+    comment_count: u32,
+    domain: &'a str,
+    is_self: bool,
+    stickied: bool,
+}
+
+impl<'a> From<&'a RedditPost> for PersistedRedditPostRef<'a> {
+    fn from(post: &'a RedditPost) -> Self {
+        Self {
+            title: &post.title,
+            url: &post.url,
+            permalink: &post.permalink,
+            subreddit: &post.subreddit,
+            score: post.score,
+            author: &post.author,
+            created_at: post.created_at,
+            comment_count: post.comment_count,
+            domain: &post.domain,
+            is_self: post.is_self,
+            stickied: post.stickied,
+        }
+    }
+}
+
+#[cfg(test)]
 impl From<&RedditPost> for PersistedRedditPost {
     fn from(post: &RedditPost) -> Self {
         Self {
@@ -233,14 +267,18 @@ fn rate_limit_pause(
 
 /// Top posts across all subreddits by score. Ignores an existing "all" key.
 pub fn build_all_view(feed: &RedditFeed) -> Vec<RedditPost> {
-    let mut all: Vec<RedditPost> = feed
+    let mut refs: Vec<&RedditPost> = feed
         .iter()
         .filter(|(key, _)| key.as_str() != config::FILTER_ALL)
-        .flat_map(|(_, posts)| posts.iter().cloned())
+        .flat_map(|(_, posts)| posts.iter())
         .collect();
-    all.sort_by_key(|p| std::cmp::Reverse(p.score));
-    all.truncate(config::REDDIT_ALL_VIEW_LIMIT);
-    all
+    let limit = config::REDDIT_ALL_VIEW_LIMIT;
+    if refs.len() > limit {
+        refs.select_nth_unstable_by_key(limit, |p| std::cmp::Reverse(p.score));
+        refs.truncate(limit);
+    }
+    refs.sort_unstable_by_key(|p| std::cmp::Reverse(p.score));
+    refs.into_iter().cloned().collect()
 }
 
 // ===== OAuth API as the Android app =====
@@ -276,8 +314,8 @@ async fn fetch_listing(
     }
 
     let result = async {
-        let body: serde_json::Value = response.error_for_status()?.json().await?;
-        parse_listing_json(&body)
+        let listing: ListingResponse = response.error_for_status()?.json().await?;
+        parse_listing(listing)
     }
     .await;
     (result, pause)
@@ -294,18 +332,36 @@ fn header_value<T: std::str::FromStr>(response: &reqwest::Response, name: &str) 
         .ok()
 }
 
-/// Posts from a listing body (`data.children[].data`).
-fn parse_listing_json(body: &serde_json::Value) -> Result<Vec<RedditPost>, FetchError> {
+#[derive(Deserialize)]
+struct ListingResponse {
+    data: Option<ListingData>,
+}
+
+#[derive(Deserialize)]
+struct ListingData {
+    children: Option<Vec<ListingChild>>,
+}
+
+#[derive(Deserialize)]
+struct ListingChild {
+    #[serde(default)]
+    data: serde_json::Value,
+}
+
+/// Posts from a listing body (`data.children[].data`), moving each child's
+/// `data` value without cloning the full response DOM.
+fn parse_listing(listing: ListingResponse) -> Result<Vec<RedditPost>, FetchError> {
     // An error body (403, rate limit) has no listing; that is not an empty one.
-    let Some(children) = body["data"]["children"].as_array() else {
+    let Some(children) = listing.data.and_then(|d| d.children) else {
         return Err(FetchError::EmptyPage);
     };
 
+    let total = children.len();
     let mut posts = Vec::with_capacity(config::REDDIT_POSTS_PER_SUB);
     let mut malformed = 0;
 
     for child in children {
-        match serde_json::from_value::<RedditPost>(child["data"].clone()) {
+        match serde_json::from_value::<RedditPost>(child.data) {
             Ok(post) => {
                 if post.stickied || post.author == "[deleted]" {
                     continue;
@@ -324,7 +380,7 @@ fn parse_listing_json(body: &serde_json::Value) -> Result<Vec<RedditPost>, Fetch
 
     // Rows that all fail to deserialize mean schema drift, not an empty
     // subreddit; keep the previous posts.
-    if !children.is_empty() && malformed == children.len() {
+    if total > 0 && malformed == total {
         return Err(FetchError::EmptyPage);
     }
 
@@ -354,6 +410,11 @@ mod tests {
         )
         .await;
         assert!(!result.unwrap().is_empty(), "listing returned no posts");
+    }
+
+    fn parse_listing_json(body: &serde_json::Value) -> Result<Vec<RedditPost>, FetchError> {
+        let listing: ListingResponse = serde_json::from_value(body.clone()).unwrap();
+        parse_listing(listing)
     }
 
     fn listing(children: serde_json::Value) -> serde_json::Value {

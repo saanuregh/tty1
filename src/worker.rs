@@ -246,8 +246,8 @@ fn commit_snapshot(
     provider: Provider,
 ) {
     data.store(next.clone());
-    store.save_feed(&next);
     warn_stale(&next, provider);
+    store.save_feed(next);
 }
 
 fn publish_hn(data: &SharedData, fresh: hackernews::HnFetch, store: &StateStore) -> bool {
@@ -271,7 +271,7 @@ fn publish_hn(data: &SharedData, fresh: hackernews::HnFetch, store: &StateStore)
     let last_fetched = next_fetched(current.last_fetched);
 
     let next = Arc::new(DataSnapshot {
-        hn_pages,
+        hn_pages: Arc::new(hn_pages),
         gh_trending: current.gh_trending.clone(),
         reddit_feed: current.reddit_feed.clone(),
         hn_fetched: last_fetched,
@@ -312,7 +312,7 @@ fn publish_gh(data: &SharedData, fresh: github::GhFetch, full: bool, store: &Sta
 
     let next = Arc::new(DataSnapshot {
         hn_pages: current.hn_pages.clone(),
-        gh_trending,
+        gh_trending: Arc::new(gh_trending),
         reddit_feed: current.reddit_feed.clone(),
         hn_fetched: current.hn_fetched,
         gh_fetched: last_fetched,
@@ -378,7 +378,7 @@ fn publish_reddit(
     let next = Arc::new(DataSnapshot {
         hn_pages: current.hn_pages.clone(),
         gh_trending: current.gh_trending.clone(),
-        reddit_feed,
+        reddit_feed: Arc::new(reddit_feed),
         hn_fetched: current.hn_fetched,
         gh_fetched: current.gh_fetched,
         reddit_fetched: last_fetched,

@@ -10,11 +10,15 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, VA
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
-use super::request::{accepted_encoding, negotiated_body, not_modified, query_param};
+use super::request::{
+    accepted_encoding, html_response, negotiated_body, not_modified, query_param,
+};
 use super::{BoundedCache, X_DATA_VERSION, try_render_slot};
-use crate::cache::{self, AppState, Fragment, Provider};
+use crate::cache::{self, AppState, Fragment, Provider, unix_now};
 use crate::config;
 use crate::list_age;
+use crate::providers::github::TrendingRepo;
+use crate::providers::reddit::RedditPost;
 use crate::render;
 
 const X_CUSTOM_FRAGMENT: &str = "x-tty1-custom";
@@ -116,15 +120,20 @@ async fn custom_reddit_fragment(
     let key = format!("reddit:all:{}", subs.join(","));
     custom_fragment(headers, "reddit", version, key, move |attr_version| {
         let age = list_age::newest_age(&data, subs.iter().map(|sub| cache::reddit_key(sub)));
-        let mut posts = Vec::new();
-        for sub in &subs {
-            if let Some(items) = data.reddit_feed.get(sub) {
-                posts.extend(items.iter().cloned());
-            }
+        let mut posts: Vec<&RedditPost> = subs
+            .iter()
+            .filter_map(|sub| data.reddit_feed.get(sub))
+            .flat_map(|items| items.iter())
+            .collect();
+        let limit = config::CUSTOM_LIST_LIMIT;
+        if posts.len() > limit {
+            posts.select_nth_unstable_by_key(limit, |post| std::cmp::Reverse(post.score));
+            posts.truncate(limit);
         }
-        posts.sort_by_key(|post| std::cmp::Reverse(post.score));
-        posts.truncate(config::CUSTOM_LIST_LIMIT);
-        let html = render::render_reddit_custom_fragment(&posts, attr_version, age).into_string();
+        posts.sort_unstable_by_key(|post| std::cmp::Reverse(post.score));
+        let now = unix_now().max(0) as u64;
+        let html =
+            render::render_reddit_custom_fragment(&posts, attr_version, age, now).into_string();
         (html, posts.len())
     })
     .await
@@ -149,17 +158,21 @@ async fn custom_gh_fragment(
     let key = format!("gh:{period}:mine:{}", langs.join(","));
     let period = period.to_string();
     custom_fragment(headers, "github", version, key, move |attr_version| {
-        let mut repos = Vec::new();
+        let mut repos: Vec<&TrendingRepo> = Vec::new();
         for lang in &langs {
             let Some(display) = render::lang_display(lang) else {
                 continue;
             };
             if let Some(items) = data.gh_trending.get(&(period.clone(), display.to_string())) {
-                repos.extend(items.iter().cloned());
+                repos.extend(items.iter());
             }
         }
-        repos.sort_by_key(|repo| std::cmp::Reverse(repo.stars));
-        repos.truncate(config::CUSTOM_LIST_LIMIT);
+        let limit = config::CUSTOM_LIST_LIMIT;
+        if repos.len() > limit {
+            repos.select_nth_unstable_by_key(limit, |repo| std::cmp::Reverse(repo.stars));
+            repos.truncate(limit);
+        }
+        repos.sort_unstable_by_key(|repo| std::cmp::Reverse(repo.stars));
         let age =
             list_age::newest_age(&data, langs.iter().map(|lang| cache::gh_key(&period, lang)));
         let html = render::render_gh_custom_fragment(&repos, attr_version, age).into_string();
@@ -275,18 +288,15 @@ fn fragment_body(
     }
 
     let (body, encoding) = negotiated_body(headers, &fragment.html, &fragment.gzip, &fragment.zstd);
-
-    let mut builder = Response::builder()
-        .header(VARY, "Accept-Encoding")
-        .header(ETAG, &*fragment.etag)
-        .header(CACHE_CONTROL, cache_control)
-        .header(X_DATA_VERSION, version.to_string())
-        .header(CONTENT_TYPE, "text/html; charset=utf-8");
-
-    if let Some(enc) = encoding {
-        builder = builder.header(CONTENT_ENCODING, enc);
-    }
-    builder.body(Body::from(body)).expect("valid response")
+    html_response(
+        body,
+        encoding,
+        &fragment.etag,
+        cache_control,
+        "Accept-Encoding",
+        Some(version),
+        None,
+    )
 }
 
 #[cfg(test)]

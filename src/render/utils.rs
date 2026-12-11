@@ -45,6 +45,10 @@ pub fn format_time_ago(unix_time: u64) -> String {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    format_time_ago_at(unix_time, now)
+}
+
+pub fn format_time_ago_at(unix_time: u64, now: u64) -> String {
     let elapsed = now.saturating_sub(unix_time);
 
     for &(secs, suffix) in TIME_UNITS {

@@ -22,6 +22,7 @@ use axum::http::header::{
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::cache::unix_now;
@@ -120,6 +121,9 @@ async fn request_timeout(request: Request, next: Next) -> Response {
 
 // ── Security middleware ─────────────────────────────────────────────
 
+static CSP_HEADER_VALUE: LazyLock<HeaderValue> =
+    LazyLock::new(|| HeaderValue::from_str(&crate::csp::CSP_HEADER).expect("valid CSP header"));
+
 async fn security_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let h = response.headers_mut();
@@ -139,7 +143,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
     );
     h.insert(
         HeaderName::from_static("content-security-policy"),
-        HeaderValue::from_str(&crate::csp::CSP_HEADER).expect("valid CSP header"),
+        CSP_HEADER_VALUE.clone(),
     );
     response
 }
@@ -175,26 +179,35 @@ fn health(data: &cache::DataSnapshot, now: i64) -> (StatusCode, String) {
     (StatusCode::OK, body)
 }
 
+#[derive(Serialize)]
+struct ProviderVersions {
+    hn: i64,
+    gh: i64,
+    reddit: i64,
+}
+
+#[derive(Serialize)]
+struct VersionResponse<'a> {
+    last_fetched: i64,
+    etag: &'a str,
+    versions: ProviderVersions,
+}
+
 /// Tiny poll target for auto-update, so a tab can check often without
 /// refetching the page.
 async fn api_version(State(state): State<AppState>) -> Response {
     let html = state.html.load();
     let fragments = state.fragments.load();
-    let versions: serde_json::Map<String, serde_json::Value> = Provider::ALL
-        .into_iter()
-        .map(|provider| {
-            (
-                provider.slug().to_string(),
-                fragments.version(provider).into(),
-            )
-        })
-        .collect();
-    let body = serde_json::json!({
-        "last_fetched": html.version,
-        "etag": html.etag,
-        "versions": versions,
-    })
-    .to_string();
+    let payload = VersionResponse {
+        last_fetched: html.version,
+        etag: &html.etag,
+        versions: ProviderVersions {
+            hn: fragments.version(Provider::Hn),
+            gh: fragments.version(Provider::Gh),
+            reddit: fragments.version(Provider::Reddit),
+        },
+    };
+    let body = serde_json::to_string(&payload).expect("valid version json");
 
     Response::builder()
         .header(CONTENT_TYPE, "application/json")

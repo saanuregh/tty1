@@ -99,6 +99,38 @@ pub(crate) struct PersistedHnStory {
     domain: Option<String>,
 }
 
+/// Borrowed view of `HnStory` with the exact same serialized shape as
+/// `PersistedHnStory`, so state saves serialize without cloning every string.
+#[derive(Serialize)]
+pub(crate) struct PersistedHnStoryRef<'a> {
+    id: u64,
+    title: &'a str,
+    url: Option<&'a str>,
+    hn_url: &'a str,
+    score: u32,
+    author: &'a str,
+    created_at: u64,
+    comment_count: u32,
+    domain: Option<&'a str>,
+}
+
+impl<'a> From<&'a HnStory> for PersistedHnStoryRef<'a> {
+    fn from(story: &'a HnStory) -> Self {
+        Self {
+            id: story.id,
+            title: &story.title,
+            url: story.url.as_deref(),
+            hn_url: &story.hn_url,
+            score: story.score,
+            author: &story.author,
+            created_at: story.created_at,
+            comment_count: story.comment_count,
+            domain: story.domain.as_deref(),
+        }
+    }
+}
+
+#[cfg(test)]
 impl From<&HnStory> for PersistedHnStory {
     fn from(story: &HnStory) -> Self {
         Self {

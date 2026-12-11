@@ -10,10 +10,10 @@ fn build_header() -> String {
     // Every inline script is one bundle or one constant, so the hash input is
     // exactly the string Maud emits.
     let inline_scripts = [
-        render::THEME_BOOTSTRAP.to_string(),
-        render::SW_REGISTER.to_string(),
-        render::DASHBOARD_JS.to_string(),
-        render::SETTINGS_JS.to_string(),
+        render::THEME_BOOTSTRAP,
+        render::SW_REGISTER,
+        render::DASHBOARD_JS,
+        render::SETTINGS_JS,
     ];
 
     let hashes: Vec<String> = inline_scripts.iter().map(|s| hash(s)).collect();
@@ -40,33 +40,7 @@ fn build_header() -> String {
 
 fn hash(value: &str) -> String {
     let digest = openssl::sha::sha256(value.as_bytes());
-    format!("'sha256-{}'", base64(&digest))
-}
-
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-fn base64(data: &[u8]) -> String {
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b1 = u32::from(chunk[0]);
-        let b2 = u32::from(chunk.get(1).copied().unwrap_or(0));
-        let b3 = u32::from(chunk.get(2).copied().unwrap_or(0));
-        let n = (b1 << 16) | (b2 << 8) | b3;
-
-        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
-        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 {
-            ALPHABET[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            ALPHABET[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    out
+    format!("'sha256-{}'", openssl::base64::encode_block(&digest))
 }
 
 #[cfg(test)]
