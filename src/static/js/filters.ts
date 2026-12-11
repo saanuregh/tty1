@@ -23,14 +23,19 @@ export function prefetchLanguages(): void {
 	const key = `${tab.id}:${dataVersion("gh")}`;
 	if (lastPrefetchedLangs === key) return;
 	lastPrefetchedLangs = key;
+	const fetches: Promise<boolean>[] = [];
 	for (const option of languageSelect.options) {
 		if (option.value === "all" || option.value === "mine") continue;
 		if (option.hidden || option.disabled) continue;
 		const list = tab.querySelector<HTMLElement>(
 			`.repos[data-for-lang="${attrValue(option.value)}"]`,
 		);
-		if (list) ensureList(list);
+		if (list) fetches.push(ensureList(list));
 	}
+	void Promise.all(fetches).then((results) => {
+		if (results.some((ok) => !ok) && lastPrefetchedLangs === key)
+			lastPrefetchedLangs = "";
+	});
 }
 
 export function prefetchSubreddits(): void {
@@ -39,13 +44,18 @@ export function prefetchSubreddits(): void {
 	const key = String(dataVersion("reddit"));
 	if (lastPrefetchedSubs === key) return;
 	lastPrefetchedSubs = key;
+	const fetches: Promise<boolean>[] = [];
 	for (const option of subredditSelect.options) {
 		if (option.value === "all" || option.hidden || option.disabled) continue;
 		const list = $<HTMLElement>(
 			`.reddit-posts[data-for-sub="${attrValue(option.value)}"]`,
 		);
-		if (list && panelVisible(list)) ensureList(list);
+		if (list && panelVisible(list)) fetches.push(ensureList(list));
 	}
+	void Promise.all(fetches).then((results) => {
+		if (results.some((ok) => !ok) && lastPrefetchedSubs === key)
+			lastPrefetchedSubs = "";
+	});
 }
 
 // Re-ensures only visible lists that are not yet loaded at the current version.

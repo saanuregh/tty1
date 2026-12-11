@@ -22,7 +22,8 @@ use axum::http::header::{
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use serde::Serialize;
+use serde::ser::SerializeMap;
+use serde::{Serialize, Serializer};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::cache::unix_now;
@@ -179,18 +180,23 @@ fn health(data: &cache::DataSnapshot, now: i64) -> (StatusCode, String) {
     (StatusCode::OK, body)
 }
 
-#[derive(Serialize)]
-struct ProviderVersions {
-    hn: i64,
-    gh: i64,
-    reddit: i64,
+struct ProviderVersions<'a>(&'a cache::FragmentSnapshot);
+
+impl Serialize for ProviderVersions<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(Provider::ALL.len()))?;
+        for provider in Provider::ALL {
+            map.serialize_entry(provider.slug(), &self.0.version(provider))?;
+        }
+        map.end()
+    }
 }
 
 #[derive(Serialize)]
 struct VersionResponse<'a> {
     last_fetched: i64,
     etag: &'a str,
-    versions: ProviderVersions,
+    versions: ProviderVersions<'a>,
 }
 
 /// Tiny poll target for auto-update, so a tab can check often without
@@ -201,11 +207,7 @@ async fn api_version(State(state): State<AppState>) -> Response {
     let payload = VersionResponse {
         last_fetched: html.version,
         etag: &html.etag,
-        versions: ProviderVersions {
-            hn: fragments.version(Provider::Hn),
-            gh: fragments.version(Provider::Gh),
-            reddit: fragments.version(Provider::Reddit),
-        },
+        versions: ProviderVersions(&fragments),
     };
     let body = serde_json::to_string(&payload).expect("valid version json");
 

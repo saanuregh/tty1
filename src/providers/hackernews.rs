@@ -86,7 +86,7 @@ impl HnStory {
 /// Persisted mirror of `HnStory`, whose deserializer skips the derived
 /// `hn_url` and `domain` and whose `id` is private. Copying field by field
 /// makes a new field a compile error, not a silent loss on restore.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub(crate) struct PersistedHnStory {
     id: u64,
     title: String,
@@ -126,23 +126,6 @@ impl<'a> From<&'a HnStory> for PersistedHnStoryRef<'a> {
             created_at: story.created_at,
             comment_count: story.comment_count,
             domain: story.domain.as_deref(),
-        }
-    }
-}
-
-#[cfg(test)]
-impl From<&HnStory> for PersistedHnStory {
-    fn from(story: &HnStory) -> Self {
-        Self {
-            id: story.id,
-            title: story.title.clone(),
-            url: story.url.clone(),
-            hn_url: story.hn_url.clone(),
-            score: story.score,
-            author: story.author.clone(),
-            created_at: story.created_at,
-            comment_count: story.comment_count,
-            domain: story.domain.clone(),
         }
     }
 }
@@ -321,7 +304,9 @@ mod tests {
     #[test]
     fn hn_story_state_keeps_derived_fields() {
         let story = story();
-        let restored = HnStory::from(PersistedHnStory::from(&story));
+        let bytes = serde_json::to_vec(&PersistedHnStoryRef::from(&story)).unwrap();
+        let persisted: PersistedHnStory = serde_json::from_slice(&bytes).unwrap();
+        let restored = HnStory::from(persisted);
 
         assert_eq!(restored.id, story.id);
         assert_eq!(restored.title, story.title);

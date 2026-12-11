@@ -296,7 +296,9 @@ if (shareBtn && shareInput) {
 
 const resetButton = $<HTMLButtonElement>(".reset-btn");
 resetButton?.addEventListener("click", () => {
-	localStorage.removeItem(KEY);
+	try {
+		localStorage.removeItem(KEY);
+	} catch {}
 	clearViewCookies();
 	applyTheme("system");
 	updateThemeBtns();

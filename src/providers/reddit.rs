@@ -40,7 +40,7 @@ pub struct RedditPost {
 
 /// Persisted mirror of `RedditPost`, whose fields are already finalized
 /// (absolute permalink, lowercase subreddit), so restore skips `finalize`.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub(crate) struct PersistedRedditPost {
     title: String,
     url: String,
@@ -84,25 +84,6 @@ impl<'a> From<&'a RedditPost> for PersistedRedditPostRef<'a> {
             created_at: post.created_at,
             comment_count: post.comment_count,
             domain: &post.domain,
-            is_self: post.is_self,
-            stickied: post.stickied,
-        }
-    }
-}
-
-#[cfg(test)]
-impl From<&RedditPost> for PersistedRedditPost {
-    fn from(post: &RedditPost) -> Self {
-        Self {
-            title: post.title.clone(),
-            url: post.url.clone(),
-            permalink: post.permalink.clone(),
-            subreddit: post.subreddit.clone(),
-            score: post.score,
-            author: post.author.clone(),
-            created_at: post.created_at,
-            comment_count: post.comment_count,
-            domain: post.domain.clone(),
             is_self: post.is_self,
             stickied: post.stickied,
         }
@@ -601,7 +582,9 @@ mod tests {
             is_self: false,
             stickied: true,
         };
-        let restored = RedditPost::from(PersistedRedditPost::from(&post));
+        let bytes = serde_json::to_vec(&PersistedRedditPostRef::from(&post)).unwrap();
+        let persisted: PersistedRedditPost = serde_json::from_slice(&bytes).unwrap();
+        let restored = RedditPost::from(persisted);
 
         assert_eq!(restored.title, post.title);
         assert_eq!(restored.url, post.url);

@@ -88,7 +88,11 @@ function setNewCount(list: HTMLElement, count: number): void {
 	note.hidden = count === 0;
 }
 
-function markListNew(list: HTMLElement, baseline: Seen | null): void {
+function markListNew(
+	list: HTMLElement,
+	baseline: Seen | null,
+	shown: boolean,
+): void {
 	const known = baseline?.[listKey(list)];
 	const knownIds = new Set(known);
 	let count = 0;
@@ -99,11 +103,11 @@ function markListNew(list: HTMLElement, baseline: Seen | null): void {
 		row.classList.toggle("is-new", isNew);
 		if (isNew) count++;
 	}
-	if (isLoadedAndShown(list)) setNewCount(list, count);
+	if (shown) setNewCount(list, count);
 }
 
 export function markNew(list: HTMLElement): void {
-	markListNew(list, read("session", BASELINE_KEY));
+	markListNew(list, read("session", BASELINE_KEY), isLoadedAndShown(list));
 }
 
 function mergeSeen(seen: Seen, list: HTMLElement): boolean {
@@ -160,7 +164,7 @@ export function markShownLists(): void {
 			if (note) note.hidden = true;
 			continue;
 		}
-		markListNew(list, baseline);
+		markListNew(list, baseline, true);
 		if (onScreen && seen && mergeSeen(seen, list)) dirty = true;
 	}
 
