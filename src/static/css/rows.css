@@ -18,6 +18,7 @@
 .repos,
 .reddit-posts {
 	list-style: none;
+	counter-reset: item;
 	flex: 1;
 	overflow-y: auto;
 	padding-top: 6px;
@@ -25,16 +26,6 @@
 	   the scroll position shows without a pointer. */
 	scrollbar-width: thin;
 	scrollbar-color: var(--scrollbar-thumb) transparent;
-}
-
-.stories {
-	counter-reset: stories;
-}
-.repos {
-	counter-reset: repos;
-}
-.reddit-posts {
-	counter-reset: reddit-posts;
 }
 
 /* Empty, error, and loading */
@@ -92,6 +83,7 @@
 	grid-template-columns: 3ch minmax(0, 1fr);
 	column-gap: 10px;
 	padding: 8px 16px;
+	counter-increment: item;
 	transition: background-color 0.15s ease;
 }
 
@@ -101,29 +93,10 @@
 	grid-column: 2;
 }
 
-.story {
-	counter-increment: stories;
-}
-.repo {
-	counter-increment: repos;
-}
-.reddit-post {
-	counter-increment: reddit-posts;
-}
-
-.story::before {
-	content: counter(stories);
-}
-.repo::before {
-	content: counter(repos);
-}
-.reddit-post::before {
-	content: counter(reddit-posts);
-}
-
 .story::before,
 .repo::before,
 .reddit-post::before {
+	content: counter(item);
 	grid-column: 1;
 	grid-row: 1 / span 3;
 	text-align: right;
@@ -398,6 +371,6 @@ a.comments:hover {
 	.repo-title a,
 	.reddit-post-title a,
 	.repo-desc > summary::after {
-		transition: none !important;
+		transition: none;
 	}
 }

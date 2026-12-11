@@ -1,7 +1,6 @@
 import {
 	$,
 	followSystemTheme,
-	load,
 	refreshTimes,
 	SELECTORS,
 	syncViewCookie,
@@ -13,11 +12,7 @@ import {
 	prefetchSubreddits,
 	prefetchWhenIdle,
 } from "./filters.ts";
-import {
-	setListSwapListener,
-	setVersionListener,
-	tellSwVersions,
-} from "./fragments.ts";
+import { setListSwapListener, setVersionListener } from "./fragments.ts";
 import { initKeyboard, resetFocus, restoreFocus } from "./keyboard.ts";
 import { initPolling, pollVersion } from "./polling.ts";
 import { applyProfile, applyUrlProfile } from "./profile.ts";
@@ -31,25 +26,13 @@ setListSwapListener((list) => {
 	recordShown(list);
 });
 applyUrlProfile();
-
-const state = load();
-for (const selector of SELECTORS) {
-	const element = $<HTMLSelectElement>(`.${selector}`);
-	const value = state[selector];
-	if (
-		element &&
-		value &&
-		Array.from(element.options).some((option) => option.value === value)
-	)
-		element.value = value;
-}
 applyProfile();
 // Scrolls a phone to its saved pane first, so only that pane is seen.
 initSwipe();
 initSeen();
 applyFilters();
 markShownLists();
-refreshTimes();
+refreshTimes(document, false);
 syncViewCookie();
 
 initKeyboard();
@@ -84,8 +67,8 @@ if (subredditSelect) {
 }
 
 // A stale shell served by the service worker should not wait a full poll
-// interval before comparing versions.
+// interval before comparing versions. pollVersion() notifies the SW once
+// versions are confirmed with the server.
 void pollVersion();
-tellSwVersions();
 initPolling();
 prefetchWhenIdle();

@@ -203,7 +203,7 @@
 
 @media (prefers-reduced-motion: reduce) {
 	.swipe-dot::after {
-		transition: none !important;
+		transition: none;
 	}
 	.loading-spinner,
 	.provider-age time.refreshed {

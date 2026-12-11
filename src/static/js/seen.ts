@@ -88,8 +88,8 @@ function setNewCount(list: HTMLElement, count: number): void {
 	note.hidden = count === 0;
 }
 
-export function markNew(list: HTMLElement): void {
-	const known = read("session", BASELINE_KEY)?.[listKey(list)];
+function markListNew(list: HTMLElement, baseline: Seen | null): void {
+	const known = baseline?.[listKey(list)];
 	const knownIds = new Set(known);
 	let count = 0;
 	for (const row of list.querySelectorAll<HTMLLIElement>(
@@ -102,6 +102,23 @@ export function markNew(list: HTMLElement): void {
 	if (isLoadedAndShown(list)) setNewCount(list, count);
 }
 
+export function markNew(list: HTMLElement): void {
+	markListNew(list, read("session", BASELINE_KEY));
+}
+
+function mergeSeen(seen: Seen, list: HTMLElement): boolean {
+	const key = listKey(list);
+	const ids = rowIds(list);
+	const shown = new Set(ids);
+	const before = seen[key] ?? [];
+	const after = [...before.filter((id) => !shown.has(id)), ...ids].slice(
+		-MAX_IDS,
+	);
+	if (after.join("\n") === before.join("\n")) return false;
+	seen[key] = after;
+	return true;
+}
+
 export function recordShown(list: HTMLElement): void {
 	if (
 		document.visibilityState !== "visible" ||
@@ -110,16 +127,7 @@ export function recordShown(list: HTMLElement): void {
 	)
 		return;
 	const seen = read("local", SEEN_KEY);
-	if (!seen) return;
-	const key = listKey(list);
-	const ids = rowIds(list);
-	const shown = new Set(ids);
-	const before = seen[key] ?? [];
-	const after = [...before.filter((id) => !shown.has(id)), ...ids].slice(
-		-MAX_IDS,
-	);
-	if (after.join("\n") === before.join("\n")) return;
-	seen[key] = after;
+	if (!seen || !mergeSeen(seen, list)) return;
 	try {
 		localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
 	} catch {}
@@ -128,17 +136,38 @@ export function recordShown(list: HTMLElement): void {
 // Marks and records each panel's shown list. A panel whose shown list is
 // still loading drops the count of the list it showed before.
 export function markShownLists(): void {
-	for (const panel of document.querySelectorAll<HTMLElement>(".panel")) {
-		const list = Array.from(panel.querySelectorAll<HTMLElement>(LISTS)).find(
-			isLoadedAndShown,
-		);
+	const visible = document.visibilityState === "visible";
+	// Batch layout reads (offsetParent / getBoundingClientRect) before DOM writes.
+	const panelState = Array.from(
+		document.querySelectorAll<HTMLElement>(".panel"),
+		(panel) => {
+			const list =
+				Array.from(panel.querySelectorAll<HTMLElement>(LISTS)).find(
+					isLoadedAndShown,
+				) ?? null;
+			const onScreen = Boolean(list && visible && isOnScreen(list));
+			return { panel, list, onScreen };
+		},
+	);
+
+	const baseline = read("session", BASELINE_KEY);
+	const seen = visible ? read("local", SEEN_KEY) : null;
+	let dirty = false;
+
+	for (const { panel, list, onScreen } of panelState) {
 		if (!list) {
 			const note = panel.querySelector<HTMLElement>(".new-count");
 			if (note) note.hidden = true;
 			continue;
 		}
-		markNew(list);
-		recordShown(list);
+		markListNew(list, baseline);
+		if (onScreen && seen && mergeSeen(seen, list)) dirty = true;
+	}
+
+	if (dirty && seen) {
+		try {
+			localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
+		} catch {}
 	}
 }
 

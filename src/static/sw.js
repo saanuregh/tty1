@@ -69,7 +69,12 @@ self.addEventListener("fetch", (event) => {
 				const cache = await caches.open(CACHE_NAME);
 				const cached = await cache.match(event.request);
 				if (cached) return cached;
-				const fresh = await fetch(event.request);
+				let fresh;
+				try {
+					fresh = await fetch(event.request);
+				} catch {
+					return new Response("", { status: 503 });
+				}
 				const requestedVersion = url.searchParams.get("v");
 				const isCustom = fresh.headers.get("x-tty1-custom") === "1";
 				if (
@@ -92,7 +97,9 @@ self.addEventListener("fetch", (event) => {
 		event.respondWith(
 			(async () => {
 				const cache = await caches.open(CACHE_NAME);
-				const cached = await cache.match(event.request);
+				// Key under "/" and ignore Vary: Cookie so filter changes or share URLs
+				// never break offline reloads.
+				const cached = await cache.match("/", { ignoreVary: true });
 				const controller = new AbortController();
 				const timer = setTimeout(() => controller.abort(), 10000);
 				const refresh = fetch(event.request, {
@@ -100,7 +107,7 @@ self.addEventListener("fetch", (event) => {
 				})
 					.then(async (response) => {
 						if (response.ok && !isNoStore(response))
-							await cache.put(event.request, response.clone());
+							await cache.put("/", response.clone());
 						return response;
 					})
 					.catch(() => null)
@@ -114,8 +121,7 @@ self.addEventListener("fetch", (event) => {
 				const fresh = await refresh;
 				if (fresh) return fresh;
 
-				const fallback =
-					(await caches.match(event.request)) || (await caches.match("/"));
+				const fallback = await cache.match("/", { ignoreVary: true });
 				if (fallback) return fallback;
 				return new Response(OFFLINE_FALLBACK, {
 					status: 503,
@@ -135,7 +141,12 @@ self.addEventListener("fetch", (event) => {
 			const cache = await caches.open(CACHE_NAME);
 			const cached = await cache.match(event.request);
 			if (cached) return cached;
-			const fresh = await fetch(event.request);
+			let fresh;
+			try {
+				fresh = await fetch(event.request);
+			} catch {
+				return new Response("", { status: 503 });
+			}
 			if (fresh.ok) await cache.put(event.request, fresh.clone());
 			return fresh;
 		})(),

@@ -76,18 +76,21 @@ function adoptServerVersion(
 function fragmentUrl(list: HTMLElement, version: number): string | null {
 	let base: string | null = null;
 	const params = new URLSearchParams({ v: String(version) });
-	const profile = load();
 	if (list.dataset.forPage !== undefined) {
 		base = `/f/hn/${encodeURIComponent(list.dataset.forPage)}`;
 	} else if (list.dataset.forLang !== undefined) {
 		const period = listPeriod(list);
 		base = `/f/gh/${encodeURIComponent(period)}/${encodeURIComponent(list.dataset.forLang)}`;
-		if (list.dataset.forLang === "mine" && profile.langs?.length)
-			params.set("langs", profile.langs.join(","));
+		if (list.dataset.forLang === "mine") {
+			const langs = load().langs;
+			if (langs?.length) params.set("langs", langs.join(","));
+		}
 	} else if (list.dataset.forSub !== undefined) {
 		base = `/f/reddit/${encodeURIComponent(list.dataset.forSub)}`;
-		if (list.dataset.forSub === "all" && profile.subs?.length)
-			params.set("subs", profile.subs.join(","));
+		if (list.dataset.forSub === "all") {
+			const subs = load().subs;
+			if (subs?.length) params.set("subs", subs.join(","));
+		}
 	}
 	return base ? `${base}?${params}` : null;
 }

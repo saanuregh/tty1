@@ -113,6 +113,15 @@ html:not(.js) .settings-grid {
 		color 0.15s;
 }
 
+.reset-btn {
+	grid-column: 2;
+	justify-self: start;
+}
+
+.share-btn {
+	white-space: nowrap;
+}
+
 .theme-btn:hover,
 .panel-toggle:hover,
 .reset-btn:hover,
@@ -129,15 +138,6 @@ html:not(.js) .settings-grid {
 	outline-offset: 1px;
 }
 
-.reset-btn {
-	grid-column: 2;
-	justify-self: start;
-}
-
-.share-btn {
-	white-space: nowrap;
-}
-
 /* Theme: bracketed words, as the dashboard's filters. Every option reserves
    its brackets, so a switch never moves the others. */
 .theme-buttons {
@@ -146,15 +146,15 @@ html:not(.js) .settings-grid {
 	margin-left: -2px;
 }
 
-.theme-btn,
-.theme-btn:hover {
+.theme-buttons .theme-btn,
+.theme-buttons .theme-btn:hover {
 	border-color: transparent;
 	padding: 6px 2px;
 	color: var(--text-meta);
 }
 
-.theme-btn:hover,
-.theme-btn.active {
+.theme-buttons .theme-btn:hover,
+.theme-buttons .theme-btn.active {
 	color: var(--text-primary);
 }
 
@@ -162,11 +162,13 @@ html:not(.js) .settings-grid {
    alt text keep the first. */
 .theme-btn::before {
 	content: "[";
+	/* biome-ignore lint/suspicious/noDuplicateProperties: fallback for browsers without CSS alt text */
 	content: "[" / "";
 }
 
 .theme-btn::after {
 	content: "]";
+	/* biome-ignore lint/suspicious/noDuplicateProperties: fallback for browsers without CSS alt text */
 	content: "]" / "";
 }
 
@@ -189,8 +191,8 @@ html:not(.js) .settings-grid {
 	margin-left: -6px;
 }
 
-.panel-toggle,
-.panel-toggle:hover {
+.panel-toggles .panel-toggle,
+.panel-toggles .panel-toggle:hover {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
@@ -200,12 +202,13 @@ html:not(.js) .settings-grid {
 	cursor: grab;
 }
 
-.panel-toggle:hover {
+.panel-toggles .panel-toggle:hover {
 	background: var(--bg-hover);
 }
 
 .panel-toggle::before {
 	content: "\2713";
+	/* biome-ignore lint/suspicious/noDuplicateProperties: fallback for browsers without CSS alt text */
 	content: "\2713" / "";
 	visibility: hidden;
 }
@@ -275,6 +278,7 @@ html:not(.js) .settings-grid {
 
 .checkbox-item span::before {
 	content: "\2713";
+	/* biome-ignore lint/suspicious/noDuplicateProperties: fallback for browsers without CSS alt text */
 	content: "\2713" / "";
 	display: inline-block;
 	width: 2ch;
@@ -403,6 +407,6 @@ html:not(.js) .settings-grid {
 	.reset-btn,
 	.share-btn,
 	.checkbox-item {
-		transition: none !important;
+		transition: none;
 	}
 }

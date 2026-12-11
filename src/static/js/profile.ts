@@ -1,11 +1,12 @@
 import {
 	$,
 	$$,
-	attrValue,
 	DEFAULT_ORDER,
 	load,
 	type Profile,
+	SELECTORS,
 	save,
+	update,
 } from "./common.ts";
 
 const PANELS: ReadonlyArray<readonly [string, string, string]> = [
@@ -14,33 +15,31 @@ const PANELS: ReadonlyArray<readonly [string, string, string]> = [
 	["reddit", ".reddit-panel", ".dot-reddit"],
 ];
 
-function optionExists(selector: string, value: string): boolean {
-	return Boolean(
-		document.querySelector(`${selector} option[value="${attrValue(value)}"]`),
-	);
-}
-
-function hasSelectOption(select: HTMLSelectElement, value: string): boolean {
-	return Array.from(select.options).some((option) => option.value === value);
+function findOption(
+	select: HTMLSelectElement | null,
+	value: string,
+	caseInsensitive = false,
+): HTMLOptionElement | null {
+	if (!select) return null;
+	const needle = caseInsensitive ? value.toLowerCase() : value;
+	for (const option of select.options) {
+		const candidate = caseInsensitive
+			? option.value.toLowerCase()
+			: option.value;
+		if (candidate === needle) return option;
+	}
+	return null;
 }
 
 function validKeys(raw: string, allowed: readonly string[]): string[] {
 	return raw.split(",").filter((key) => allowed.includes(key));
 }
 
-function validOptions(
-	raw: string,
-	selector: string,
-	transform: (value: string) => string = (value) => value,
-): string[] {
-	return raw
-		.split(",")
-		.filter((value) => optionExists(selector, transform(value)));
-}
-
 function parseUrlProfile(): Profile {
 	const params = new URLSearchParams(window.location.search);
 	const profile: Profile = {};
+	const langSelect = $<HTMLSelectElement>(".lang-select");
+	const subSelect = $<HTMLSelectElement>(".subreddit-select");
 
 	const panels = params.get("panels");
 	if (panels) {
@@ -56,15 +55,21 @@ function parseUrlProfile(): Profile {
 
 	const subs = params.get("subs");
 	if (subs) {
-		const values = validOptions(subs, ".subreddit-select");
+		const values = subs.split(",").flatMap((value) => {
+			const option = findOption(subSelect, value);
+			return option && option.value !== "all" ? [option.value] : [];
+		});
 		if (values.length) profile.subs = values;
 	}
 
 	const langs = params.get("langs");
 	if (langs) {
-		const values = validOptions(langs, ".lang-select", (value) =>
-			value.toLowerCase(),
-		);
+		// Normalize to the option's display text (e.g. "Rust") to match settings checkboxes.
+		const values = langs.split(",").flatMap((value) => {
+			const option = findOption(langSelect, value, true);
+			const label = option?.textContent?.trim();
+			return option && option.value !== "all" && label ? [label] : [];
+		});
 		if (values.length) profile.langs = values;
 	}
 
@@ -73,14 +78,13 @@ function parseUrlProfile(): Profile {
 		profile["hn-select"] = page;
 
 	const singles = [
-		["lang", ".lang-select", "lang-select"],
-		["sub", ".subreddit-select", "subreddit-select"],
-	] as const satisfies ReadonlyArray<
-		readonly [string, string, "lang-select" | "subreddit-select"]
-	>;
-	for (const [param, selector, key] of singles) {
+		["lang", langSelect, "lang-select"],
+		["sub", subSelect, "subreddit-select"],
+	] as const;
+	for (const [param, select, key] of singles) {
 		const value = params.get(param);
-		if (value && optionExists(selector, value)) profile[key] = value;
+		const option = value ? findOption(select, value) : null;
+		if (option) profile[key] = option.value;
 	}
 
 	const period = params.get("period");
@@ -100,6 +104,12 @@ export function applyUrlProfile(): void {
 export function applyProfile(): void {
 	const profile = load();
 	const { panels, subs, langs, order } = profile;
+
+	for (const selector of SELECTORS) {
+		const element = $<HTMLSelectElement>(`.${selector}`);
+		const value = profile[selector];
+		if (element && value && findOption(element, value)) element.value = value;
+	}
 
 	const storedPage = profile["hn-select"];
 	const pageRadio = storedPage
@@ -137,8 +147,11 @@ export function applyProfile(): void {
 	const subredditSelect = $<HTMLSelectElement>(".subreddit-select");
 	if (subredditSelect && subs) {
 		for (const option of subredditSelect.options) {
-			if (option.value !== "all")
-				option.style.display = subs.includes(option.value) ? "" : "none";
+			if (option.value !== "all") {
+				const included = subs.includes(option.value);
+				option.hidden = !included;
+				option.disabled = !included;
+			}
 		}
 		const allList = $('.reddit-posts[data-for-sub="all"]');
 		if (allList) {
@@ -150,7 +163,9 @@ export function applyProfile(): void {
 			!subs.includes(subredditSelect.value)
 		) {
 			subredditSelect.value = "all";
-			subredditSelect.dispatchEvent(new Event("change", { bubbles: true }));
+			update((stored) => {
+				stored["subreddit-select"] = "all";
+			});
 		}
 	}
 
@@ -169,7 +184,7 @@ export function applyProfile(): void {
 				else languageSelect.append(option);
 			}
 			const storedLanguage = profile["lang-select"];
-			if (storedLanguage && hasSelectOption(languageSelect, storedLanguage))
+			if (storedLanguage && findOption(languageSelect, storedLanguage))
 				languageSelect.value = storedLanguage;
 			for (const tab of $$(".tab-content")) {
 				tab.querySelector('.repos[data-for-lang="mine"]')?.remove();
@@ -183,9 +198,16 @@ export function applyProfile(): void {
 			if (hasMine) {
 				if (languageSelect.value === "mine") {
 					languageSelect.value = "all";
-					languageSelect.dispatchEvent(new Event("change", { bubbles: true }));
+					update((stored) => {
+						stored["lang-select"] = "all";
+					});
 				}
 				hasMine.remove();
+			} else if (profile["lang-select"] === "mine") {
+				languageSelect.value = "all";
+				update((stored) => {
+					stored["lang-select"] = "all";
+				});
 			}
 			for (const list of $$('.repos[data-for-lang="mine"]')) list.remove();
 		}

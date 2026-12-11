@@ -1,5 +1,5 @@
 import { $, refreshTimes } from "./common.ts";
-import { applyFilters } from "./filters.ts";
+import { applyFilters, ensureVisibleLists } from "./filters.ts";
 import {
 	dataVersion,
 	PROVIDERS,
@@ -37,18 +37,18 @@ export async function pollVersion(): Promise<void> {
 	});
 	for (const provider of changed)
 		setDataVersion(provider, versions[provider] as number);
+	tellSwVersions();
 	if (changed.length) {
-		tellSwVersions();
 		refreshData(changed);
 	}
 	// Re-ensures any visible list left behind by a failed refresh; a no-op for
 	// lists already at the current version.
-	else applyFilters();
+	else ensureVisibleLists();
 }
 
 function refreshData(changed: Provider[]): void {
 	applyFilters();
-	refreshTimes();
+	refreshTimes(document, false);
 	for (const provider of changed) {
 		const time = providerAge(provider)?.querySelector("time");
 		if (!time) continue;
@@ -71,9 +71,8 @@ export function initPolling(): void {
 		if (document.visibilityState === "visible") void pollVersion();
 	});
 	window.addEventListener("online", () => {
-		void pollVersion();
-		applyFilters();
 		setOffline(false);
+		void pollVersion();
 	});
 	window.addEventListener("offline", () => setOffline(true));
 	setOffline(!navigator.onLine);

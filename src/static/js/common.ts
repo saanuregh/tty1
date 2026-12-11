@@ -132,7 +132,10 @@ export function datasetInt(
 	return Number.parseInt(element?.dataset[name] ?? "", 10) || 0;
 }
 
-export function refreshTimes(root: Document | Element = document): void {
+export function refreshTimes(
+	root: Document | Element = document,
+	updateStale = true,
+): void {
 	for (const element of root.querySelectorAll<HTMLElement>(".time-ago")) {
 		const timestamp = datasetInt(element, "ts");
 		if (timestamp) element.textContent = timeAgo(timestamp);
@@ -140,7 +143,7 @@ export function refreshTimes(root: Document | Element = document): void {
 	if (root === document) {
 		for (const age of document.querySelectorAll<HTMLElement>(".provider-age"))
 			refreshProviderAge(age);
-		refreshStaleNotes();
+		if (updateStale) refreshStaleNotes();
 	}
 }
 
@@ -157,24 +160,43 @@ export function refreshProviderAge(age: HTMLElement): void {
 export function refreshStaleNotes(): void {
 	const now = Math.floor(Date.now() / 1000);
 	for (const panel of document.querySelectorAll<HTMLElement>(".panel")) {
-		const list = [
-			...panel.querySelectorAll<HTMLElement>("ol[data-fetched]"),
-		].find((candidate) => candidate.getClientRects().length > 0);
+		if (panel.classList.contains("panel-hidden")) continue;
+		const scope =
+			panel.querySelector<HTMLElement>(".tab-content.active") ?? panel;
+		let list: HTMLElement | null = null;
+		for (const candidate of scope.querySelectorAll<HTMLElement>(
+			"ol[data-fetched]",
+		)) {
+			if (
+				candidate.style.display === "block" ||
+				(candidate.style.display === "" &&
+					candidate === scope.querySelector("ol"))
+			) {
+				list = candidate;
+				break;
+			}
+		}
 		if (!list) continue;
 		const fetched = datasetInt(list, "fetched");
 		const staleAfter = datasetInt(list, "staleAfter");
 		const stale = !fetched || now - fetched > staleAfter;
 		const note = panel.querySelector<HTMLElement>(".stale-text");
 		if (!note) continue;
-		note.hidden = !stale;
+		if (note.hidden !== !stale) note.hidden = !stale;
 		if (!stale) continue;
 		const age = fetched ? timeAgo(fetched) : "";
-		const ageText = Object.assign(document.createElement("span"), {
-			className: "stale-age",
-			textContent: ` ${age}`,
-		});
-		note.replaceChildren("stale", ...(age ? [ageText] : []));
-		note.title = age ? `Stale: updated ${age} ago` : "Stale: never updated";
+		const title = age ? `Stale: updated ${age} ago` : "Stale: never updated";
+		if (note.title === title) continue;
+		note.title = title;
+		if (age) {
+			const ageText = Object.assign(document.createElement("span"), {
+				className: "stale-age",
+				textContent: ` ${age}`,
+			});
+			note.replaceChildren("stale", ageText);
+		} else {
+			note.replaceChildren("stale");
+		}
 	}
 }
 

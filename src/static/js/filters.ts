@@ -1,5 +1,8 @@
 import { $, $$, attrValue, refreshStaleNotes } from "./common.ts";
-import { ensureList } from "./fragments.ts";
+import { dataVersion, ensureList } from "./fragments.ts";
+
+let lastPrefetchedLangs = "";
+let lastPrefetchedSubs = "";
 
 export function panelVisible(list: Element): boolean {
 	return !list.closest(".panel")?.classList.contains("panel-hidden");
@@ -17,11 +20,14 @@ export function prefetchLanguages(): void {
 	const languageSelect = $<HTMLSelectElement>(".lang-select");
 	const tab = $(".tab-content.active");
 	if (!languageSelect || !tab || !panelVisible(tab)) return;
+	const key = `${tab.id}:${dataVersion("gh")}`;
+	if (lastPrefetchedLangs === key) return;
+	lastPrefetchedLangs = key;
 	for (const option of languageSelect.options) {
 		if (option.value === "all" || option.value === "mine") continue;
-		if (option.style.display === "none") continue;
+		if (option.hidden || option.disabled) continue;
 		const list = tab.querySelector<HTMLElement>(
-			`.repos[data-for-lang="${option.value}"]`,
+			`.repos[data-for-lang="${attrValue(option.value)}"]`,
 		);
 		if (list) ensureList(list);
 	}
@@ -30,12 +36,26 @@ export function prefetchLanguages(): void {
 export function prefetchSubreddits(): void {
 	const subredditSelect = $<HTMLSelectElement>(".subreddit-select");
 	if (!subredditSelect) return;
+	const key = String(dataVersion("reddit"));
+	if (lastPrefetchedSubs === key) return;
+	lastPrefetchedSubs = key;
 	for (const option of subredditSelect.options) {
-		if (option.value === "all" || option.style.display === "none") continue;
+		if (option.value === "all" || option.hidden || option.disabled) continue;
 		const list = $<HTMLElement>(
 			`.reddit-posts[data-for-sub="${attrValue(option.value)}"]`,
 		);
 		if (list && panelVisible(list)) ensureList(list);
+	}
+}
+
+// Re-ensures only visible lists that are not yet loaded at the current version.
+export function ensureVisibleLists(): void {
+	for (const panel of $$(".panel:not(.panel-hidden)")) {
+		const scope =
+			panel.querySelector<HTMLElement>(".tab-content.active") ?? panel;
+		for (const list of scope.querySelectorAll<HTMLElement>("ol")) {
+			if (list.style.display !== "none") ensureList(list);
+		}
 	}
 }
 

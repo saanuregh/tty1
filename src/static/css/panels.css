@@ -2,6 +2,15 @@
    grid gap, so the lines follow any panel order and any number of visible
    panels, and an empty grid cell shows the page, not a line-coloured block. */
 
+body {
+	height: 100vh;
+	/* biome-ignore lint/suspicious/noDuplicateProperties: 100vh fallback for older browsers */
+	height: 100dvh;
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+}
+
 .dashboard {
 	display: grid;
 	grid-template-columns: 1fr;
@@ -10,41 +19,6 @@
 	flex: 1;
 	overflow: hidden;
 	gap: 1px;
-}
-
-@media (min-width: 900px) {
-	.dashboard {
-		grid-template-columns: repeat(2, 1fr);
-		grid-template-rows: 1fr 1fr;
-	}
-	.reddit-panel {
-		grid-column: 1 / -1;
-	}
-}
-
-@media (min-width: 1200px) {
-	.dashboard {
-		grid-template-columns: repeat(3, 1fr);
-		grid-template-rows: 1fr;
-	}
-	.reddit-panel {
-		grid-column: auto;
-	}
-}
-
-@media (min-width: 900px) {
-	.dashboard[data-visible="1"] {
-		grid-template-columns: 1fr;
-		grid-template-rows: 1fr;
-	}
-	.dashboard[data-visible="2"] {
-		grid-template-columns: repeat(2, 1fr);
-		grid-template-rows: 1fr;
-	}
-	.dashboard[data-visible="1"] .reddit-panel,
-	.dashboard[data-visible="2"] .reddit-panel {
-		grid-column: auto;
-	}
 }
 
 /* Panel */
@@ -79,7 +53,7 @@
 }
 
 .panel.panel-hidden {
-	display: none !important;
+	display: none;
 }
 
 /* Header: icon, name, notes, then the filters at the right. */
@@ -130,12 +104,12 @@ a.source-name {
 	white-space: nowrap;
 }
 
-.panel.active-panel a.source-name {
-	color: var(--text-heading);
-}
-
 a.source-name:hover {
 	text-decoration: underline;
+}
+
+.panel.active-panel a.source-name {
+	color: var(--text-heading);
 }
 
 /* The 11px size sits on the notes, so the box keeps the header's font and
@@ -196,11 +170,13 @@ a.source-name:hover {
    alt text keep the first. */
 .segments label::before {
 	content: "[";
+	/* biome-ignore lint/suspicious/noDuplicateProperties: fallback for browsers without CSS alt text */
 	content: "[" / "";
 }
 
 .segments label::after {
 	content: "]";
+	/* biome-ignore lint/suspicious/noDuplicateProperties: fallback for browsers without CSS alt text */
 	content: "]" / "";
 }
 
@@ -252,14 +228,6 @@ a.source-name:hover {
 
 .js .panel-header select {
 	display: revert;
-}
-
-/* Filters sit together at the right: only the first one takes the free
-   space. Phones place them in grid columns instead. */
-@media (min-width: 900px) {
-	.panel-header .segments ~ select {
-		margin-left: 0;
-	}
 }
 
 .panel-header select:hover {
@@ -323,10 +291,44 @@ a.source-name:hover {
 	}
 }
 
-/* Density where the panes sit side by side. */
+/* Side-by-side panes and denser header on wider viewports. */
 @media (min-width: 900px) {
+	.dashboard {
+		grid-template-columns: repeat(2, 1fr);
+		grid-template-rows: 1fr 1fr;
+	}
+	.reddit-panel {
+		grid-column: 1 / -1;
+	}
+	.dashboard[data-visible="1"] {
+		grid-template-columns: 1fr;
+		grid-template-rows: 1fr;
+	}
+	.dashboard[data-visible="2"] {
+		grid-template-columns: repeat(2, 1fr);
+		grid-template-rows: 1fr;
+	}
+	.dashboard[data-visible="1"] .reddit-panel,
+	.dashboard[data-visible="2"] .reddit-panel {
+		grid-column: auto;
+	}
 	.panel-header {
 		height: 36px;
+	}
+	/* Filters sit together at the right: only the first one takes the free
+	   space. Phones place them in grid columns instead. */
+	.panel-header .segments ~ select {
+		margin-left: 0;
+	}
+}
+
+@media (min-width: 1200px) {
+	.dashboard {
+		grid-template-columns: repeat(3, 1fr);
+		grid-template-rows: 1fr;
+	}
+	.reddit-panel {
+		grid-column: auto;
 	}
 }
 
@@ -408,6 +410,6 @@ a.source-name:hover {
 	.panel-header select,
 	.segments label,
 	.tab-content.active {
-		transition: none !important;
+		transition: none;
 	}
 }

@@ -1,4 +1,5 @@
 import { $, $$, load, update } from "./common.ts";
+import { markShownLists } from "./seen.ts";
 
 export function initSwipe(): void {
 	const mobileQuery = window.matchMedia("(max-width: 899px)");
@@ -15,7 +16,11 @@ export function initSwipe(): void {
 		const panels = $$(".panel:not(.panel-hidden)");
 		const dots = $$(".swipe-dot:not(.dot-hidden)");
 
-		const savedPanel = Number(load().panel) || 0;
+		const rawSaved = Number(load().panel) || 0;
+		const savedPanel = Math.min(
+			Math.max(0, rawSaved),
+			Math.max(0, panels.length - 1),
+		);
 		for (const [index, dot] of dots.entries()) {
 			const active = index === savedPanel;
 			dot.classList.toggle("active", active);
@@ -43,6 +48,7 @@ export function initSwipe(): void {
 					update((profile) => {
 						profile.panel = index;
 					});
+					markShownLists();
 				}
 			},
 			{ root: dashboard, threshold: 0.5 },

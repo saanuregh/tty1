@@ -43,32 +43,27 @@ function orderedVisiblePanels(): number[] {
 	return visible;
 }
 
-function setFocus(index: number, scroll = true): void {
+function setFocus(
+	index: number,
+	scroll = true,
+	items: HTMLLIElement[] = rows(activePanel),
+): void {
 	clearFocus();
-	const item = rows(activePanel)[index];
+	const item = items[index];
 	if (!item) return;
 	cursors.set(activePanel, { id: item.dataset.id, index });
 	item.classList.add("focused");
 	if (scroll) item.scrollIntoView({ block: "nearest" });
 }
 
-function getFocusedItem(): HTMLLIElement | null {
-	return (
-		rows(activePanel).find((item) => item.classList.contains("focused")) ?? null
-	);
-}
-
-function focusedIndex(): number {
-	return rows(activePanel).findIndex((item) =>
-		item.classList.contains("focused"),
-	);
+function focusedIndex(items: HTMLLIElement[]): number {
+	return items.findIndex((item) => item.classList.contains("focused"));
 }
 
 // The remembered item by id, else the remembered position clamped to the
 // list; -1 when the panel has no cursor or no rows.
-function rememberedIndex(panelIndex: number): number {
+function rememberedIndex(panelIndex: number, items: HTMLLIElement[]): number {
 	const cursor = cursors.get(panelIndex);
-	const items = rows(panelIndex);
 	if (!cursor || items.length === 0) return -1;
 	const byId =
 		cursor.id === undefined
@@ -78,8 +73,9 @@ function rememberedIndex(panelIndex: number): number {
 }
 
 export function restoreFocus(): void {
-	const index = rememberedIndex(activePanel);
-	if (index >= 0) setFocus(index, false);
+	const items = rows(activePanel);
+	const index = rememberedIndex(activePanel, items);
+	if (index >= 0) setFocus(index, false, items);
 }
 
 // A keyboard switch always ends on a row when the panel has one; a pointer or
@@ -90,9 +86,10 @@ function activatePanel(index: number, fromKeyboard: boolean): void {
 	for (const [position, panel] of panels.entries())
 		panel.classList.toggle("active-panel", position === index);
 	clearFocus();
-	const remembered = rememberedIndex(index);
-	if (remembered >= 0) setFocus(remembered, fromKeyboard);
-	else if (fromKeyboard && rows(index).length > 0) setFocus(0);
+	const items = rows(index);
+	const remembered = rememberedIndex(index, items);
+	if (remembered >= 0) setFocus(remembered, fromKeyboard, items);
+	else if (fromKeyboard && items.length > 0) setFocus(0, true, items);
 }
 
 function activatePanelOf(event: Event): void {
@@ -139,7 +136,12 @@ function stepControl(
 ): void {
 	let changed: HTMLElement;
 	if (control instanceof HTMLSelectElement) {
-		const index = control.selectedIndex + delta;
+		let index = control.selectedIndex + delta;
+		while (index >= 0 && index < control.options.length) {
+			const option = control.options[index];
+			if (option && !option.hidden && !option.disabled) break;
+			index += delta;
+		}
 		if (index < 0 || index >= control.options.length) return;
 		control.selectedIndex = index;
 		changed = control;
@@ -174,7 +176,10 @@ function focusNextFilter(): void {
 	if (!panel) return;
 	const stops = filterStops(panel);
 	if (stops.length === 0) return;
-	const current = stops.findIndex((stop) => stop === document.activeElement);
+	const current =
+		document.activeElement instanceof HTMLElement
+			? stops.indexOf(document.activeElement)
+			: -1;
 	const next = stops[(current + 1) % stops.length];
 	next?.focus();
 	keyboardRadio = isRadio(next) ? next : null;
@@ -182,9 +187,11 @@ function focusNextFilter(): void {
 
 // Space expands the focused row's description; on a summary the browser
 // toggles it, and on a row without one Space keeps scrolling.
-function toggleDescription(event: KeyboardEvent): void {
-	const details =
-		getFocusedItem()?.querySelector<HTMLDetailsElement>("details.repo-desc");
+function toggleDescription(
+	event: KeyboardEvent,
+	item: HTMLLIElement | null,
+): void {
+	const details = item?.querySelector<HTMLDetailsElement>("details.repo-desc");
 	if (!details) return;
 	event.preventDefault();
 	details.open = !details.open;
@@ -214,7 +221,9 @@ function onKeyDown(event: KeyboardEvent): void {
 
 	// Shift picks this tab for Enter and c; g and G are different keys.
 	const key = event.key.toLowerCase();
-	const item = getFocusedItem();
+	const items = rows(activePanel);
+	const currentIndex = focusedIndex(items);
+	const item = currentIndex >= 0 ? (items[currentIndex] ?? null) : null;
 	const visible = orderedVisiblePanels();
 	if (event.key === "h" || event.key === "l") {
 		event.preventDefault();
@@ -234,18 +243,17 @@ function onKeyDown(event: KeyboardEvent): void {
 		focusNextFilter();
 	} else if (event.key === "j") {
 		event.preventDefault();
-		const count = rows(activePanel).length;
-		if (count > 0) setFocus(Math.min(focusedIndex() + 1, count - 1));
+		if (items.length > 0)
+			setFocus(Math.min(currentIndex + 1, items.length - 1), true, items);
 	} else if (event.key === "k") {
 		event.preventDefault();
-		const index = focusedIndex();
-		if (index > 0) setFocus(index - 1);
+		if (currentIndex > 0) setFocus(currentIndex - 1, true, items);
 	} else if (event.key === "g" || event.key === "G") {
 		event.preventDefault();
-		const count = rows(activePanel).length;
-		if (count > 0) setFocus(event.key === "g" ? 0 : count - 1);
+		if (items.length > 0)
+			setFocus(event.key === "g" ? 0 : items.length - 1, true, items);
 	} else if (event.key === " " && !event.shiftKey && !isOwnControl(target)) {
-		toggleDescription(event);
+		toggleDescription(event, item);
 	} else if (key === "enter" && item && !isOwnControl(target)) {
 		event.preventDefault();
 		openLink(item.querySelector("a"), event.shiftKey);

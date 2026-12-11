@@ -31,9 +31,8 @@
 		}
 	},
 	"css": {
-		// !important in prefers-reduced-motion overrides is intentional
 		"linter": {
-			"enabled": false
+			"enabled": true
 		}
 	}
 }
