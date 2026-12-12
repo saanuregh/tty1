@@ -1,5 +1,8 @@
 // Small Bun.WebView helpers for the browser smoke test.
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 // To bump axe-core: change the version, then set the hash to the output of
 // curl -s <AXE_URL> | openssl dgst -sha384 -binary | openssl base64 -A
@@ -206,14 +209,54 @@ export async function route(view, origin, handler) {
 let axeSource;
 async function loadAxe() {
 	if (!axeSource) {
+		const cachePath = path.join(tmpdir(), `tty1-axe-${AXE_VERSION}.min.js`);
+		const hashOf = (text) =>
+			`sha384-${new Bun.CryptoHasher("sha384").update(text).digest("base64")}`;
+		try {
+			const cached = await readFile(cachePath, "utf8");
+			if (hashOf(cached) === AXE_SHA384) {
+				axeSource = cached;
+				return axeSource;
+			}
+		} catch {}
 		const response = await fetch(AXE_URL);
 		assert.equal(response.status, 200, `fetch ${AXE_URL}`);
 		const source = await response.text();
-		const hash = new Bun.CryptoHasher("sha384").update(source).digest("base64");
-		assert.equal(`sha384-${hash}`, AXE_SHA384, `${AXE_URL} hash mismatch`);
+		assert.equal(hashOf(source), AXE_SHA384, `${AXE_URL} hash mismatch`);
+		await writeFile(cachePath, source).catch(() => {});
 		axeSource = source;
 	}
 	return axeSource;
+}
+
+// Intercepts /api/version and /f/hn/top with controllable version and row ids.
+export function routeHnTop(view, base, realVersions, getState, renderRow) {
+	return route(view, base, (request) => {
+		const url = new URL(request.url);
+		const { version, ids } = getState();
+		if (url.pathname === "/api/version")
+			return {
+				fulfill: {
+					headers: {
+						"content-type": "application/json",
+						"cache-control": "no-store",
+					},
+					body: JSON.stringify({ versions: { ...realVersions, hn: version } }),
+				},
+			};
+		if (url.pathname.startsWith("/f/hn/top")) {
+			const items = ids.map(renderRow).join("");
+			return {
+				fulfill: {
+					headers: {
+						"content-type": "text/html",
+						"x-data-version": String(version),
+					},
+					body: `<ol class="stories" data-for-page="top" data-loaded="true" data-version="${version}"><li class="empty-state">no stories</li>${items}</ol>`,
+				},
+			};
+		}
+	});
 }
 
 export async function assertAccessible(view, label) {

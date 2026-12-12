@@ -37,6 +37,14 @@ pub(super) async fn app_icon_512() -> Response {
     )
 }
 
+pub(super) async fn app_icon_maskable_512() -> Response {
+    static_response(
+        include_bytes!("../static/icons/icon-maskable-512.png").as_slice(),
+        "image/png",
+        "public, max-age=31536000, immutable",
+    )
+}
+
 pub(super) async fn apple_touch_icon() -> Response {
     static_response(
         include_bytes!("../static/icons/apple-touch-icon.png").as_slice(),

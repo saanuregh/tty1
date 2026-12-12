@@ -5,7 +5,7 @@ import {
 	focus,
 	goto,
 	newView,
-	route,
+	routeHnTop,
 	waitFor,
 	waitForSelector,
 } from "./webview.js";
@@ -25,36 +25,14 @@ export async function checkKeyboard(base) {
 		.versions;
 	let keysHn = realVersions.hn + 1;
 	let keysIds = Array.from({ length: 8 }, (_, index) => `a${index + 1}`);
-	await route(keysPage, base, (request) => {
-		const url = new URL(request.url);
-		if (url.pathname === "/api/version")
-			return {
-				fulfill: {
-					headers: {
-						"content-type": "application/json",
-						"cache-control": "no-store",
-					},
-					body: JSON.stringify({ versions: { ...realVersions, hn: keysHn } }),
-				},
-			};
-		if (url.pathname.startsWith("/f/hn/top")) {
-			const items = keysIds
-				.map(
-					(id) =>
-						`<li class="story" data-id="${id}"><span class="story-title"><a href="${base}/?smoke=title-${id}" target="_blank" rel="noopener">item ${id}</a></span><div class="story-meta"><a class="comments" href="${base}/?smoke=comments-${id}" target="_blank" rel="noopener">0 comments</a></div></li>`,
-				)
-				.join("");
-			return {
-				fulfill: {
-					headers: {
-						"content-type": "text/html",
-						"x-data-version": String(keysHn),
-					},
-					body: `<ol class="stories" data-for-page="top" data-loaded="true" data-version="${keysHn}"><li class="empty-state">no stories</li>${items}</ol>`,
-				},
-			};
-		}
-	});
+	await routeHnTop(
+		keysPage,
+		base,
+		realVersions,
+		() => ({ version: keysHn, ids: keysIds }),
+		(id) =>
+			`<li class="story" data-id="${id}"><span class="story-title"><a href="${base}/?smoke=title-${id}" target="_blank" rel="noopener">item ${id}</a></span><div class="story-meta"><a class="comments" href="${base}/?smoke=comments-${id}" target="_blank" rel="noopener">0 comments</a></div></li>`,
+	);
 	const loadKeysPage = async (url) => {
 		await goto(keysPage, url);
 		await waitForSelector(
@@ -72,9 +50,16 @@ export async function checkKeyboard(base) {
 		);
 	await loadKeysPage(`${base}/?smoke=keys`);
 
-	// first j focuses row 1
+	// first j focuses row 1 and announces it to screen readers
 	await keysPage.press("j");
 	assert.equal(await focusedId(), "a1", "first j should focus row 1");
+	assert.equal(
+		await keysPage.evaluate(
+			`document.querySelector(".keyboard-status")?.textContent`,
+		),
+		"1. item a1",
+		"keyboard cursor should announce focused item",
+	);
 
 	// l then h returns to the same row
 	await keysPage.press("j");

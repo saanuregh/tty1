@@ -43,6 +43,13 @@ function orderedVisiblePanels(): number[] {
 	return visible;
 }
 
+function announceFocus(item: HTMLLIElement, index: number): void {
+	const status = $(".keyboard-status");
+	if (!status) return;
+	const title = item.querySelector("a")?.textContent?.trim();
+	status.textContent = title ? `${index + 1}. ${title}` : "";
+}
+
 function setFocus(
 	index: number,
 	scroll = true,
@@ -53,7 +60,10 @@ function setFocus(
 	if (!item) return;
 	cursors.set(activePanel, { id: item.dataset.id, index });
 	item.classList.add("focused");
-	if (scroll) item.scrollIntoView({ block: "nearest" });
+	if (scroll) {
+		item.scrollIntoView({ block: "nearest" });
+		announceFocus(item, index);
+	}
 }
 
 function focusedIndex(items: HTMLLIElement[]): number {

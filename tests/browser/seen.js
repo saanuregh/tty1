@@ -3,7 +3,7 @@ import {
 	closeView,
 	goto,
 	newView,
-	route,
+	routeHnTop,
 	waitFor,
 	waitForSelector,
 } from "./webview.js";
@@ -22,38 +22,14 @@ export async function checkSeen(base) {
 		.versions;
 	let hnVersion = realVersions.hn + 1;
 	let ids = Array.from({ length: 8 }, (_, index) => `b${index + 1}`);
-	await route(view, base, (request) => {
-		const url = new URL(request.url);
-		if (url.pathname === "/api/version")
-			return {
-				fulfill: {
-					headers: {
-						"content-type": "application/json",
-						"cache-control": "no-store",
-					},
-					body: JSON.stringify({
-						versions: { ...realVersions, hn: hnVersion },
-					}),
-				},
-			};
-		if (url.pathname.startsWith("/f/hn/top")) {
-			const items = ids
-				.map(
-					(id) =>
-						`<li class="story" data-id="${id}"><span class="story-title"><a href="${base}/?smoke=${id}" target="_blank" rel="noopener">item ${id}</a></span></li>`,
-				)
-				.join("");
-			return {
-				fulfill: {
-					headers: {
-						"content-type": "text/html",
-						"x-data-version": String(hnVersion),
-					},
-					body: `<ol class="stories" data-for-page="top" data-loaded="true" data-version="${hnVersion}"><li class="empty-state">no stories</li>${items}</ol>`,
-				},
-			};
-		}
-	});
+	await routeHnTop(
+		view,
+		base,
+		realVersions,
+		() => ({ version: hnVersion, ids }),
+		(id) =>
+			`<li class="story" data-id="${id}"><span class="story-title"><a href="${base}/?smoke=${id}" target="_blank" rel="noopener">item ${id}</a></span></li>`,
+	);
 	const load = async () => {
 		await goto(view, `${base}/?smoke=seen`);
 		await waitForSelector(

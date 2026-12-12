@@ -97,6 +97,7 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
     page_shell(super::DASHBOARD_CSS, html! {
         main #main-content .dashboard {
             h1.visually-hidden { "tty1 tech news dashboard" }
+            span.visually-hidden.keyboard-status role="status" aria-live="polite" aria-atomic="true" {}
             @let hn_age = age(hn_key(&view.hn));
             section.panel.hn-panel aria-label="Hacker News" {
                 (panel_header(

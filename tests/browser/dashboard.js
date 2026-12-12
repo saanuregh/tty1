@@ -36,6 +36,12 @@ export async function checkDashboard(page, base) {
 	);
 	assert.equal(
 		await page.evaluate(
+			"fetch('/icon-maskable-512.png').then((r) => r.status)",
+		),
+		200,
+	);
+	assert.equal(
+		await page.evaluate(
 			"fetch('/api/health').then((r) => r.headers.get('cache-control'))",
 		),
 		"no-store",

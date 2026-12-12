@@ -104,6 +104,10 @@ pub fn router(state: AppState) -> Router {
         .route("/favicon.svg", get(static_files::favicon))
         .route("/icon-192.png", get(static_files::app_icon_192))
         .route("/icon-512.png", get(static_files::app_icon_512))
+        .route(
+            "/icon-maskable-512.png",
+            get(static_files::app_icon_maskable_512),
+        )
         .route("/apple-touch-icon.png", get(static_files::apple_touch_icon))
         .route("/manifest.json", get(static_files::manifest))
         .route("/sw.js", get(static_files::sw))
