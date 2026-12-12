@@ -11,7 +11,8 @@ const JS_FLAGS: [&str; 3] = ["--target=browser", "--format=iife", "--minify"];
 const CSS_FLAGS: [&str; 1] = ["--minify"];
 
 fn main() {
-    println!("cargo::rerun-if-changed=src/static");
+    println!("cargo::rerun-if-changed=src/static/js");
+    println!("cargo::rerun-if-changed=src/static/css");
     println!("cargo::rerun-if-changed=tsconfig.json");
     println!("cargo::rerun-if-env-changed=BUN");
 

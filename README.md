@@ -19,7 +19,8 @@ A fast dashboard of trending Hacker News stories, GitHub repos, and Reddit posts
 
 ```sh
 cargo run        # http://localhost:3000
-mise run docker  # Docker: pull newest base images, build, start; state kept in a volume
+mise run docker  # Docker: build and start; state kept in a volume
+docker run --rm -p 3000:3000 -v tty1-state:/state ghcr.io/saanuregh/tty1:<version>
 ```
 
 Images use floating tags (no digests), so each build picks up the latest security patches.
@@ -34,14 +35,14 @@ docker run --rm -v tty1-state:/state busybox chown -R 65532:65532 /state
 
 All optional.
 
-| Variable           | Default | Purpose                                         |
-| ------------------ | ------- | ----------------------------------------------- |
-| `PORT`             | `3000`  | Listen port                                     |
-| `RUST_LOG`         | `info`  | Log level, e.g. `tty1=debug,info`               |
-| `STATE_DIR`        | `state` | Where the last snapshot and Reddit session live |
-| `REDDIT_PROXY`     | —       | Proxy for Reddit only (http/https/socks5)       |
-| `DISABLE_REDDIT`   | —       | `1` skips the Reddit scraper                    |
-| `DISABLE_SCRAPERS` | —       | `1` skips all scrapers                          |
+| Variable           | Default | Purpose                                           |
+| ------------------ | ------- | ------------------------------------------------- |
+| `PORT`             | `3000`  | Listen port                                       |
+| `RUST_LOG`         | `info`  | Log level, e.g. `tty1=debug,info`                 |
+| `STATE_DIR`        | `state` | Where the last snapshot and Reddit session live   |
+| `REDDIT_PROXY`     | —       | Proxy for Reddit only (http/https/socks5/socks5h) |
+| `DISABLE_REDDIT`   | —       | `1` skips the Reddit scraper                      |
+| `DISABLE_SCRAPERS` | —       | `1` skips all scrapers                            |
 
 Intervals, lists, and limits are constants in [`src/config.rs`](src/config.rs).
 
@@ -74,7 +75,7 @@ Building needs [Bun](https://bun.sh/): `build.rs` bundles the frontend with it. 
 ```sh
 cargo test                 # unit tests
 cargo test -- --ignored    # live HTTP tests (Reddit may 403/429)
-mise run lint              # Docker Bun version check, type check, Biome, Clippy
+mise run lint              # Docker tool version checks, type check, Biome, Clippy
 mise run browser-test      # browser smoke + accessibility test (needs Chrome)
 ```
 

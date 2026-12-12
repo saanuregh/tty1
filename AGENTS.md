@@ -9,7 +9,7 @@ cargo run                  # dev server on :3000
 cargo test                 # unit tests
 cargo test -- --ignored    # live HTTP tests
 mise run fmt-check         # pre-commit (hk) runs this
-mise run lint              # pre-commit (hk) runs this: Docker Bun version, bun check, biome, clippy
+mise run lint              # pre-commit (hk) runs this: Docker tool versions, bun check, biome, clippy
 mise run browser-test      # Bun.WebView smoke + axe test; needs Chrome
 cargo build --release --features vendored-tls  # static OpenSSL, used by Docker
 ```
@@ -26,7 +26,7 @@ Biome config must stay `biome.jsonc`; Biome reads `biome.json` as strict JSON.
 - `src/merge.rs`, `src/list_age.rs`, `src/state.rs`: per-key merge, per-list stale times, persisted state.
 - `src/providers/`: HN, GitHub, Reddit (+ `reddit_auth.rs`) clients. `src/client.rs`: HTTP clients.
 - `src/render/`: Maud templates for the dashboard page (`dashboard.rs`), its rows and fragments (`items.rs`), settings, shell.
-- `src/static/js/*.ts`, `src/static/css/*.css` (entries `dashboard.ts`/`.css` and `settings.ts`/`.css` import the rest): frontend source. `build.rs` bundles it with Bun into `OUT_DIR` whenever `src/static/` changes (Bun from `BUN`, else `PATH`; Cargo does not notice a `PATH` change).
+- `src/static/js/*.ts`, `src/static/css/*.css` (entries `dashboard.ts`/`.css` and `settings.ts`/`.css` import the rest): frontend source. `build.rs` bundles it with Bun into `OUT_DIR` whenever `src/static/js/` or `src/static/css/` changes (Bun from `BUN`, else `PATH`; Cargo does not notice a `PATH` change).
 - `src/static/sw.js`: service worker. `src/csp.rs`: CSP hashes of the inline bundles.
 - `tests/browser-smoke.js` + `tests/fixtures/state/feed.json`: browser test; it starts the server and runs the checks in `tests/browser/` (one module per area, helpers in `webview.js`).
 
@@ -41,6 +41,7 @@ Biome config must stay `biome.jsonc`; Biome reads `biome.json` as strict JSON.
 - **TLS must be OpenSSL.** Reddit and GitHub block rustls fingerprints. The direct client sends Chrome headers; the Reddit client does not.
 - **Service worker** handles `/` only for `navigate` requests, so the `/api/version` poll is never served from cache.
 - **No inline styles or unhashed scripts.** CSP hashes each inline bundle at startup.
+- **Floating container base tags.** Do not pin container base images by digest or patch version; keep floating major.minor or rolling tags (such as `rust:1.100-slim-trixie`, `oven/bun:1.4-slim`, `gcr.io/distroless/cc-debian13:nonroot`), because frequent security vulnerabilities make automatic patch pickup easier.
 
 ## Conventions
 

@@ -17,16 +17,19 @@ description = "Check formatting"
 run = ["cargo fmt --check", "tombi format --check Cargo.toml mise.toml", "biome format"]
 
 [tasks.lint]
-description = "Check the Docker Bun version, then type-check, Biome, and Clippy"
+description = "Check Docker tool versions, then type-check, Biome, and Clippy"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-# build.rs bundles with Bun; the Docker build must use the version mise.toml asks for.
-wanted="$(sed -n 's|^bun = "\\(.*\\)"$|\\1|p' mise.toml)"
-docker="$(sed -n 's|.*oven/bun:\\([0-9.]*\\)-slim .*|\\1|p' Dockerfile)"
-[ -n "$wanted" ] && [ "$wanted" = "$docker" ] || { echo "Dockerfile Bun ${docker:-missing} differs from mise.toml ${wanted:-missing}" >&2; exit 1; }
+# build.rs bundles with Bun; the Docker build must use the versions mise.toml and Cargo.toml ask for.
+wanted_bun="$(sed -n 's|^bun = "\\(.*\\)"$|\\1|p' mise.toml)"
+docker_bun="$(sed -n 's|.*oven/bun:\\([0-9.]*\\)-slim .*|\\1|p' Dockerfile)"
+[ -n "$wanted_bun" ] && [ "$wanted_bun" = "$docker_bun" ] || { echo "Dockerfile Bun ${docker_bun:-missing} differs from mise.toml ${wanted_bun:-missing}" >&2; exit 1; }
+wanted_rust="$(sed -n 's|^rust-version = "\\(.*\\)"$|\\1|p' Cargo.toml)"
+docker_rust="$(sed -n 's|^FROM rust:\\([0-9.]*\\)-slim-trixie .*|\\1|p' Dockerfile)"
+[ -n "$wanted_rust" ] && [ "$wanted_rust" = "$docker_rust" ] || { echo "Dockerfile Rust ${docker_rust:-missing} differs from Cargo.toml ${wanted_rust:-missing}" >&2; exit 1; }
 bun check
-biome check
+biome check --formatter-enabled=false
 cargo clippy --locked --all-targets -- -D warnings
 """
 
@@ -36,25 +39,27 @@ run = "cargo test --locked"
 
 [tasks.browser-test]
 description = "Bun.WebView smoke and accessibility test against fixture state; needs Chrome"
-run = ["cargo build", "bun run tests/browser-smoke.js"]
+run = ["cargo build --locked", "bun run tests/browser-smoke.js"]
 
 [tasks.docker]
-description = "Pull the newest base images, build, and start with Docker Compose"
-run = "docker compose pull --ignore-buildable && docker compose build --pull && docker compose up -d"
+description = "Build and start with Docker Compose"
+run = "docker compose build --pull && docker compose up -d"
 
 [tasks.release]
 description = "Tag and publish a GitHub release for the Cargo.toml version"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-version=$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name=="tty1") | .version')
+[ "$(git rev-parse --abbrev-ref HEAD)" = "main" ] || { echo "Release must run from main" >&2; exit 1; }
+[ -z "$(git status --porcelain)" ] || { echo "Working tree is not clean" >&2; exit 1; }
+version="$(cargo metadata --format-version 1 --no-deps | bun -e 'const data = JSON.parse(await Bun.stdin.text()); console.log(data.packages.find((p) => p.name === "tty1").version)')"
 tag="v${version}"
 if git tag -l "$tag" | grep -q .; then
   echo "Tag $tag already exists" >&2
   exit 1
 fi
 git tag "$tag"
-git push --tags
+git push origin "$tag"
 gh release create "$tag" --title "$tag" --generate-notes
 echo "Released $tag"
 """

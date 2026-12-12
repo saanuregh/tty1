@@ -3,11 +3,14 @@ services:
     build: .
     ports:
       - "3000:3000"
-    user: "65532:65532"
-    environment:
-      - RUST_LOG=info
-      # Reddit blocks many datacenter ranges. Proxies Reddit only.
-      # - REDDIT_PROXY=socks5h://user:pass@host:1080
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # environment:
+    #   # Reddit blocks many datacenter ranges. Proxies Reddit only.
+    #   - REDDIT_PROXY=socks5h://user:pass@host:1080
     restart: unless-stopped
     volumes:
       - tty1-state:/state

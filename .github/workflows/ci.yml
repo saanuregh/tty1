@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+    inputs:
+      build_release:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -28,8 +32,10 @@ jobs:
           cache: true
           install_args: --locked
 
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
       - name: Install native TLS headers
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config
+        run: pkg-config --exists openssl || (sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev pkg-config)
 
       - name: Check formatting
         run: mise run fmt-check
@@ -41,6 +47,7 @@ jobs:
         run: mise run test
 
       - name: Build release artifact
+        if: ${{ github.event_name != 'workflow_call' || inputs.build_release }}
         run: cargo build --release --locked --features vendored-tls
 
       - name: Browser smoke test
