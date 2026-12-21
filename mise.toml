@@ -29,13 +29,35 @@ wanted_rust="$(sed -n 's|^rust-version = "\\(.*\\)"$|\\1|p' Cargo.toml)"
 docker_rust="$(sed -n 's|^FROM rust:\\([0-9.]*\\)-slim-trixie .*|\\1|p' Dockerfile)"
 [ -n "$wanted_rust" ] && [ "$wanted_rust" = "$docker_rust" ] || { echo "Dockerfile Rust ${docker_rust:-missing} differs from Cargo.toml ${wanted_rust:-missing}" >&2; exit 1; }
 bun check
+bun check -p extension/tsconfig.json
+bun check -p extension/tsconfig.worker.json
 biome check --formatter-enabled=false
 cargo clippy --locked --all-targets -- -D warnings
 """
 
 [tasks.test]
-description = "Run unit tests"
-run = "cargo test --locked"
+description = "Run Rust and extension unit tests"
+run = ["cargo test --locked", "bun test extension/test/ext.test.ts"]
+
+[tasks.ext-icons]
+description = "Regenerate committed PNG and SVG extension icons"
+run = "bun run extension/scripts/build.ts --icons"
+
+[tasks.ext-build]
+description = "Build unpacked Chrome and Firefox MV3 extensions"
+run = "bun run extension/scripts/build.ts"
+
+[tasks.ext-pack]
+description = "Build and pack Chrome .zip and Firefox .xpi archives"
+run = "bun run extension/scripts/build.ts --pack"
+
+[tasks.ext-browser-test]
+description = "Bun.WebView real-browser smoke, sanitization, and axe test for the extension"
+run = ["cargo build --locked", "bun run extension/scripts/build.ts", "bun run extension/test/browser-smoke.js"]
+
+[tasks.ext-test]
+description = "Build, pack, and run all extension unit, artifact, and browser tests"
+run = ["cargo build --locked", "bun run extension/scripts/build.ts --pack", "bun test extension/test", "bun run extension/test/browser-smoke.js"]
 
 [tasks.browser-test]
 description = "Bun.WebView smoke and accessibility test against fixture state; needs Chrome"

@@ -6,11 +6,27 @@ import {
 	refreshStaleNotes,
 	refreshTimes,
 } from "./common.ts";
+import { PROVIDERS, type Provider, type Source } from "./source.ts";
 
 // Each provider versions its own lists, so an HN refresh never refetches
 // GitHub or Reddit lists. The footer's `.provider-age[data-ts]` holds them.
-export const PROVIDERS = ["hn", "gh", "reddit"] as const;
-export type Provider = (typeof PROVIDERS)[number];
+export { PROVIDERS, type Provider };
+
+let activeSource: Source | null = null;
+let useServiceWorker = true;
+
+export function setSource(source: Source): void {
+	activeSource = source;
+}
+
+export function getSource(): Source {
+	if (!activeSource) throw new Error("tty1 source not initialized");
+	return activeSource;
+}
+
+export function setUseServiceWorker(enabled: boolean): void {
+	useServiceWorker = enabled;
+}
 
 export function providerAge(provider: Provider): HTMLElement | null {
 	return $(`.provider-age[data-provider="${provider}"]`);
@@ -28,7 +44,7 @@ export function dataVersion(provider: Provider): number {
 }
 
 export function tellSwVersions(): void {
-	if (!("serviceWorker" in navigator)) return;
+	if (!useServiceWorker || !("serviceWorker" in navigator)) return;
 	const versions = Object.fromEntries(
 		PROVIDERS.map((provider) => [provider, String(dataVersion(provider))]),
 	);
@@ -162,47 +178,65 @@ export function ensureList(
 		list.setAttribute("aria-busy", "true");
 		let retryIn = -1;
 		let failed = false;
+		let retryTarget = list;
 		try {
-			const response = await fetch(url).catch(() => null);
-			const serverVersion = response
-				? Number.parseInt(response.headers.get("x-data-version") || "0", 10) ||
-					0
-				: 0;
-			if (!response?.ok) {
+			const result = await getSource().fragment(url);
+			const serverVersion = result.version;
+			if (!result.ok) {
 				markFailed(list);
 				failed = true;
 				adoptServerVersion(provider, serverVersion);
 				return false;
 			}
-			const html = await response.text();
 			if (!list.isConnected) return false;
+			if (result.stale) {
+				failed = true;
+				if (list.dataset.loaded === "true") return false;
+				const fresh = result.element;
+				fresh.style.display = list.style.display;
+				delete fresh.dataset.version;
+				list.replaceWith(fresh);
+				retryTarget = fresh;
+				onListSwap(fresh);
+				refreshTimes(fresh);
+				if (fresh.style.display !== "none") refreshStaleNotes();
+				return false;
+			}
+			let appliedVersion = version;
 			if (version !== dataVersion(provider)) {
 				adoptServerVersion(provider, serverVersion);
-				retryIn = 0;
-				return false;
-			}
-			if (serverVersion && serverVersion !== version) {
+				if (
+					!useServiceWorker &&
+					version === 0 &&
+					serverVersion > 0 &&
+					serverVersion === dataVersion(provider)
+				) {
+					appliedVersion = serverVersion;
+				} else {
+					retryIn = 0;
+					return false;
+				}
+			} else if (serverVersion && serverVersion !== version) {
 				if (serverVersion > version) {
 					adoptServerVersion(provider, serverVersion);
-					retryIn = 0;
+					if (!useServiceWorker && version === 0) {
+						appliedVersion = serverVersion;
+					} else {
+						retryIn = 0;
+						return false;
+					}
 				} else if (retries < 8) {
 					retryIn = 300;
+					return false;
 				} else {
 					markFailed(list);
+					return false;
 				}
-				return false;
 			}
-			const template = document.createElement("template");
-			template.innerHTML = html.trim();
-			const fresh = template.content.firstElementChild as HTMLElement | null;
-			if (!fresh) {
-				markFailed(list);
-				failed = true;
-				return false;
-			}
+			const fresh = result.element;
 			fresh.style.display = list.style.display;
 			if (fresh.dataset.version === undefined)
-				fresh.dataset.version = String(version);
+				fresh.dataset.version = String(appliedVersion);
 			const scrollTop = list.dataset.loaded === "true" ? list.scrollTop : 0;
 			list.replaceWith(fresh);
 			if (scrollTop) fresh.scrollTop = scrollTop;
@@ -215,7 +249,7 @@ export function ensureList(
 			delete list.dataset.loading;
 			list.removeAttribute("aria-busy");
 			listFetches.delete(list);
-			if (failed) scheduleFailureRetry(list);
+			if (failed) scheduleFailureRetry(retryTarget);
 			if (retryIn >= 0 && list.isConnected)
 				setTimeout(
 					() => ensureList(list, retryIn ? retries + 1 : retries),

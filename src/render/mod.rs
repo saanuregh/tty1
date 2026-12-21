@@ -5,14 +5,15 @@ mod shell;
 mod utils;
 
 pub use dashboard::{
-    View, lang_display, render_page, valid_hn, valid_lang, valid_period, valid_sub,
+    View, lang_display, render_extension_dashboard, render_page, valid_hn, valid_lang,
+    valid_period, valid_sub,
 };
 pub use items::{
     render_gh_custom_fragment, render_gh_fragment, render_hn_fragment,
     render_reddit_custom_fragment, render_reddit_fragment,
 };
-pub use settings::render_settings_page;
-pub use shell::{SW_REGISTER, THEME_BOOTSTRAP, render_loading_page};
+pub use settings::{render_extension_settings, render_settings_page};
+pub use shell::{APP_DESCRIPTION, SW_REGISTER, THEME_BOOTSTRAP, render_loading_page};
 pub use utils::format_time_ago;
 
 // Built by `build.rs` with Bun; `csp` hashes the exact text of every inline

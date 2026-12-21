@@ -2,6 +2,7 @@ mod cache;
 mod client;
 mod config;
 mod csp;
+mod export;
 mod list_age;
 mod merge;
 mod providers;
@@ -20,8 +21,23 @@ use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::prelude::*;
 
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
-        return healthcheck();
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("healthcheck") => return healthcheck(),
+        Some("export-extension") => {
+            let Some(out_dir) = args.next() else {
+                eprintln!("usage: tty1 export-extension <out-dir>");
+                return ExitCode::FAILURE;
+            };
+            return match export::export_extension(std::path::Path::new(&out_dir)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("export-extension failed: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        _ => {}
     }
     serve();
     ExitCode::SUCCESS

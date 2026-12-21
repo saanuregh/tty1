@@ -1,7 +1,7 @@
 use maud::{Markup, PreEscaped, html};
 
 use super::items::{render_gh_fragment, render_hn_fragment, render_reddit_fragment};
-use super::shell::page_shell;
+use super::shell::{extension_page_shell, page_shell};
 use super::utils::{SEP, format_time_ago_at};
 use crate::cache::unix_now;
 use crate::cache::{DataSnapshot, Provider, gh_key, hn_key, reddit_key};
@@ -87,25 +87,64 @@ pub fn lang_display(value: &str) -> Option<&'static str> {
 }
 
 pub fn render_page(data: &DataSnapshot, view: &View) -> String {
-    let list_version = |provider: Provider| provider.version(data).max(0) as u64;
+    page_shell(
+        super::DASHBOARD_CSS,
+        html! {
+            (dashboard_body(Some(data), view, "/settings", None))
+            script { (PreEscaped(super::DASHBOARD_JS)) }
+        },
+    )
+    .into_string()
+}
+
+/// Extension New Tab page: identical dashboard skeleton with placeholder lists,
+/// a compact notice if server access is revoked, `settings.html` link, and
+/// external `newtab.js`.
+pub fn render_extension_dashboard() -> String {
+    let view = View::default();
+    extension_page_shell(
+        "newtab.css",
+        html! {
+            div #setup-notice .setup-notice role="main" hidden aria-label="Server access required" {
+                h1.visually-hidden { (config::PAGE_TITLE) }
+                p {
+                    span.setup-notice-text { "server access needed · " }
+                    a href="settings.html" { "open settings" }
+                }
+            }
+            (dashboard_body(None, &view, "settings.html", Some(config::EXTENSION_DEFAULT_SERVER)))
+            script src="newtab.js" {}
+        },
+    )
+    .into_string()
+}
+
+fn dashboard_body(
+    data: Option<&DataSnapshot>,
+    view: &View,
+    settings_href: &str,
+    default_server: Option<&str>,
+) -> Markup {
     // The stale note describes the list on screen; the client re-checks it on every
     // list switch, fragment swap, and time refresh.
-    let now = unix_now();
+    let now = data.map_or(0, |_| unix_now());
     let now_u64 = now.max(0) as u64;
-    let age = |key: String| list_age(data, &key);
+    let note = |key: String| match data {
+        Some(data) => stale_note(list_age(data, &key), now),
+        None => html! { span.stale-text hidden {} },
+    };
 
-    page_shell(super::DASHBOARD_CSS, html! {
-        main #main-content .dashboard {
+    html! {
+        main #main-content .dashboard data-default-server=[default_server] {
             h1.visually-hidden { "tty1 tech news dashboard" }
             span.visually-hidden.keyboard-status role="status" aria-live="polite" aria-atomic="true" {}
-            @let hn_age = age(hn_key(&view.hn));
             section.panel.hn-panel aria-label="Hacker News" {
                 (panel_header(
                     include_str!("../static/icons/hn.svg"),
                     "hn-link",
                     "Hacker News",
                     "https://news.ycombinator.com/",
-                    stale_note(hn_age, now),
+                    note(hn_key(&view.hn)),
                     html! {
                         .segments.hn-page role="group" aria-label="HN page" {
                             @for &(name, _) in config::HN_PAGES {
@@ -118,16 +157,15 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                         }
                     },
                 ))
-                (render_hn_pages(data, view, list_version(Provider::Hn), now_u64))
+                (render_hn_pages(data, view, now_u64))
             }
-            @let gh_age = age(gh_key(&view.period, &view.lang));
             section.panel.gh-panel aria-label="GitHub Trending" {
                 (panel_header(
                     include_str!("../static/icons/github.svg"),
                     "gh-link",
                     "GitHub",
                     "https://github.com/trending",
-                    stale_note(gh_age, now),
+                    note(gh_key(&view.period, &view.lang)),
                     html! {
                         .segments.gh-period role="group" aria-label="Trending period" {
                             @for &period in config::GITHUB_PERIODS {
@@ -157,19 +195,18 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                         .tab-content .active[period == view.period]
                             id=(format!("gh-{period}"))
                         {
-                            (render_gh_trending(data, period, view, list_version(Provider::Gh)))
+                            (render_gh_trending(data, period, view))
                         }
                     }
                 }
             }
-            @let reddit_age = age(reddit_key(&view.sub));
             section.panel.reddit-panel aria-label="Reddit" {
                 (panel_header(
                     include_str!("../static/icons/reddit.svg"),
                     "reddit-link",
                     "Reddit",
                     "https://www.reddit.com",
-                    stale_note(reddit_age, now),
+                    note(reddit_key(&view.sub)),
                     html! {
                         select.subreddit-select aria-label="Subreddit" {
                             option value=(config::FILTER_ALL) selected[view.sub == config::FILTER_ALL] { (config::FILTER_ALL) }
@@ -179,7 +216,7 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
                         }
                     },
                 ))
-                (render_reddit_feed(data, view, list_version(Provider::Reddit), now_u64))
+                (render_reddit_feed(data, view, now_u64))
             }
         }
         nav.swipe-dots aria-label="Panel navigation" {
@@ -198,13 +235,12 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
             span.last-updated-label { "updated " }
             @for (index, provider) in Provider::ALL.into_iter().enumerate() {
                 @if index > 0 { span.sep { (SEP) } }
-                (provider_age(provider, provider.fetched(data), now_u64))
+                (provider_age(provider, data.map_or(0, |d| provider.fetched(d)), now_u64))
             }
             span.sep { (SEP) }
-            a.settings-link href="/settings" { "settings" }
+            a.settings-link href=(settings_href) { "settings" }
         }
-        script { (PreEscaped(super::DASHBOARD_JS)) }
-    }).into_string()
+    }
 }
 
 /// The status line's key hints; the settings page lists every key.
@@ -335,10 +371,11 @@ fn sub_order(view: &View) -> Vec<&'static str> {
     subs
 }
 
-fn render_hn_pages(data: &DataSnapshot, view: &View, version: u64, now: u64) -> Markup {
+fn render_hn_pages(data: Option<&DataSnapshot>, view: &View, now: u64) -> Markup {
+    let version = data.map_or(0, |d| Provider::Hn.version(d).max(0) as u64);
     html! {
         @for name in hn_order(view) {
-            @if name == view.hn {
+            @if let Some(data) = data.filter(|_| name == view.hn) {
                 (render_hn_fragment(name, data.hn_pages.get(name).map(Vec::as_slice), version, list_age(data, &hn_key(name)), now))
             } @else {
                 ol.stories data-for-page=(name) {}
@@ -347,10 +384,11 @@ fn render_hn_pages(data: &DataSnapshot, view: &View, version: u64, now: u64) -> 
     }
 }
 
-fn render_gh_trending(data: &DataSnapshot, period: &str, view: &View, version: u64) -> Markup {
+fn render_gh_trending(data: Option<&DataSnapshot>, period: &str, view: &View) -> Markup {
+    let version = data.map_or(0, |d| Provider::Gh.version(d).max(0) as u64);
     html! {
         @for (_, lang) in lang_order(view) {
-            @if period == view.period && lang == view.lang {
+            @if let Some(data) = data.filter(|_| period == view.period && lang == view.lang) {
                 (render_gh_fragment(&data.gh_trending, period, &lang, version, list_age(data, &gh_key(period, &lang)))
                     .unwrap_or_else(|| render_gh_placeholder(&lang)))
             } @else {
@@ -364,10 +402,11 @@ fn render_gh_placeholder(lang: &str) -> Markup {
     html! { ol.repos data-for-lang=(lang) {} }
 }
 
-fn render_reddit_feed(data: &DataSnapshot, view: &View, version: u64, now: u64) -> Markup {
+fn render_reddit_feed(data: Option<&DataSnapshot>, view: &View, now: u64) -> Markup {
+    let version = data.map_or(0, |d| Provider::Reddit.version(d).max(0) as u64);
     html! {
         @for sub in sub_order(view) {
-            @if sub == view.sub {
+            @if let Some(data) = data.filter(|_| sub == view.sub) {
                 (render_reddit_fragment(&data.reddit_feed, sub, version, list_age(data, &reddit_key(sub)), now))
             } @else {
                 ol.reddit-posts data-for-sub=(sub) {}

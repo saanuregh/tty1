@@ -107,8 +107,10 @@ export function applyProfile(): void {
 
 	for (const selector of SELECTORS) {
 		const element = $<HTMLSelectElement>(`.${selector}`);
+		if (!element) continue;
 		const value = profile[selector];
-		if (element && value && findOption(element, value)) element.value = value;
+		if (value && findOption(element, value)) element.value = value;
+		else if (!value && findOption(element, "all")) element.value = "all";
 	}
 
 	const storedPage = profile["hn-select"];
@@ -116,6 +118,11 @@ export function applyProfile(): void {
 		? document.getElementById(`hn-page-${storedPage}`)
 		: null;
 	if (pageRadio instanceof HTMLInputElement) pageRadio.checked = true;
+	else {
+		const firstPage =
+			document.querySelector<HTMLInputElement>('[name="hn-page"]');
+		if (firstPage) firstPage.checked = true;
+	}
 	const githubRadio = profile.gh ? document.getElementById(profile.gh) : null;
 	if (githubRadio instanceof HTMLInputElement) githubRadio.checked = true;
 	else {
@@ -145,27 +152,40 @@ export function applyProfile(): void {
 	if (dashboard) dashboard.dataset.visible = String(visibleCount);
 
 	const subredditSelect = $<HTMLSelectElement>(".subreddit-select");
-	if (subredditSelect && subs) {
-		for (const option of subredditSelect.options) {
-			if (option.value !== "all") {
-				const included = subs.includes(option.value);
-				option.hidden = !included;
-				option.disabled = !included;
+	if (subredditSelect) {
+		if (subs) {
+			for (const option of subredditSelect.options) {
+				if (option.value !== "all") {
+					const included = subs.includes(option.value);
+					option.hidden = !included;
+					option.disabled = !included;
+				}
 			}
-		}
-		const allList = $('.reddit-posts[data-for-sub="all"]');
-		if (allList) {
-			delete allList.dataset.loaded;
-			delete allList.dataset.version;
-		}
-		if (
-			subredditSelect.value !== "all" &&
-			!subs.includes(subredditSelect.value)
-		) {
-			subredditSelect.value = "all";
-			update((stored) => {
-				stored["subreddit-select"] = "all";
-			});
+			const allList = $('.reddit-posts[data-for-sub="all"]');
+			if (allList) {
+				delete allList.dataset.loaded;
+				delete allList.dataset.version;
+			}
+			if (
+				subredditSelect.value !== "all" &&
+				!subs.includes(subredditSelect.value)
+			) {
+				subredditSelect.value = "all";
+				update((stored) => {
+					stored["subreddit-select"] = "all";
+				});
+			}
+		} else {
+			for (const option of subredditSelect.options) {
+				option.hidden = false;
+				option.disabled = false;
+			}
+			const allList = $('.reddit-posts[data-for-sub="all"]');
+			if (allList?.dataset.custom === "true") {
+				delete allList.dataset.loaded;
+				delete allList.dataset.version;
+				delete allList.dataset.custom;
+			}
 		}
 	}
 

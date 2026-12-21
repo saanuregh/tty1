@@ -16,6 +16,35 @@ const HIDDEN_AT_KEY = "tty1-hidden-at";
 const MAX_IDS = 300;
 const BASELINE_RESET_MS = 30 * 60 * 1000;
 const LISTS = "ol.stories, ol.repos, ol.reddit-posts";
+const DWELL_EVENTS = ["keydown", "pointerdown", "wheel"] as const;
+
+let dwellUnlocked = true;
+let dwellDelayMs = 0;
+let dwellTimer: ReturnType<typeof setTimeout> | undefined;
+
+function cancelDwellTimer(): void {
+	if (dwellTimer !== undefined) {
+		clearTimeout(dwellTimer);
+		dwellTimer = undefined;
+	}
+}
+
+function unlockDwell(): void {
+	if (dwellUnlocked) return;
+	dwellUnlocked = true;
+	cancelDwellTimer();
+	for (const eventName of DWELL_EVENTS) {
+		document.removeEventListener(eventName, unlockDwell, true);
+	}
+	markShownLists();
+}
+
+function armDwellTimer(): void {
+	if (dwellUnlocked || dwellDelayMs <= 0) return;
+	if (document.visibilityState !== "visible") return;
+	cancelDwellTimer();
+	dwellTimer = setTimeout(unlockDwell, dwellDelayMs);
+}
 
 function isSeen(value: unknown): value is Seen {
 	return (
@@ -125,6 +154,7 @@ function mergeSeen(seen: Seen, list: HTMLElement): boolean {
 
 export function recordShown(list: HTMLElement): void {
 	if (
+		!dwellUnlocked ||
 		document.visibilityState !== "visible" ||
 		!isLoadedAndShown(list) ||
 		!isOnScreen(list)
@@ -155,7 +185,7 @@ export function markShownLists(): void {
 	);
 
 	const baseline = read("session", BASELINE_KEY);
-	const seen = visible ? read("local", SEEN_KEY) : null;
+	const seen = visible && dwellUnlocked ? read("local", SEEN_KEY) : null;
 	let dirty = false;
 
 	for (const { panel, list, onScreen } of panelState) {
@@ -183,7 +213,19 @@ function backAfterLongHide(): boolean {
 	return hiddenAt > 0 && Date.now() - hiddenAt >= BASELINE_RESET_MS;
 }
 
-export function initSeen(): void {
+export function initSeen(dwellMs = 0): void {
+	dwellDelayMs = Math.max(0, dwellMs);
+	dwellUnlocked = dwellDelayMs === 0;
+	cancelDwellTimer();
+	if (!dwellUnlocked) {
+		for (const eventName of DWELL_EVENTS) {
+			document.addEventListener(eventName, unlockDwell, {
+				passive: true,
+				capture: true,
+			});
+		}
+		armDwellTimer();
+	}
 	try {
 		// A discarded tab reloads with no visibilitychange, so the hidden time
 		// is also checked on load.
@@ -193,11 +235,13 @@ export function initSeen(): void {
 	document.addEventListener("visibilitychange", () => {
 		try {
 			if (document.visibilityState === "hidden") {
+				cancelDwellTimer();
 				sessionStorage.setItem(HIDDEN_AT_KEY, String(Date.now()));
 				return;
 			}
 			if (backAfterLongHide()) takeBaseline();
 		} catch {}
+		armDwellTimer();
 		// Rows that arrived while hidden were not recorded; they are seen now.
 		markShownLists();
 	});

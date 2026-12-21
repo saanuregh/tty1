@@ -2,6 +2,9 @@
 use std::path::PathBuf;
 
 pub const PAGE_TITLE: &str = "tty1";
+/// Default backend origin baked into the browser extension; users can override
+/// it in extension settings to point at any self-hosted tty1 server.
+pub const EXTENSION_DEFAULT_SERVER: &str = "https://tty1.sregh.dev";
 const DEFAULT_PORT: u16 = 3000;
 const DEFAULT_STATE_DIR: &str = "state";
 

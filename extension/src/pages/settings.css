@@ -1,0 +1,42 @@
+@import "../../../src/static/css/settings.css";
+
+html {
+	background: var(--bg-body);
+}
+
+.source-controls {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.server-url {
+	color: var(--text-primary);
+}
+
+.server-url::placeholder {
+	color: var(--text-meta);
+}
+
+.source-status {
+	margin-top: 0;
+	min-height: 2.8em;
+	line-height: 1.4;
+}
+
+.source-status[data-state="error"] {
+	color: var(--offline);
+}
+
+.server-url[aria-invalid="true"] {
+	border-color: var(--offline);
+}
+
+.source-btn {
+	min-width: 11ch;
+}
+
+.source-btn:disabled {
+	color: var(--text-muted);
+	cursor: default;
+}

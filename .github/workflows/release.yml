@@ -17,6 +17,121 @@ jobs:
     permissions:
       contents: read
 
+  extension:
+    needs: verify
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify tag matches Cargo.toml version
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          cargo_version="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n1)"
+          [ "$tag_version" = "$cargo_version" ] || { echo "Tag $GITHUB_REF_NAME does not match Cargo.toml $cargo_version" >&2; exit 1; }
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+        with:
+          cache: true
+          install_args: --locked
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install native TLS headers
+        run: pkg-config --exists openssl || (sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev pkg-config)
+
+      - name: Build and pack extension
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+        run: mise run ext-pack
+
+      - name: Lint Firefox extension with web-ext
+        run: bunx web-ext@10.10.0 lint -s extension/dist/firefox --warnings-as-errors
+
+      - name: Attach extension packages to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes
+          gh release upload "$TAG" --clobber extension/dist/tty1-chrome-*.zip extension/dist/tty1-firefox-*.xpi
+
+      - name: Publish to Firefox Add-ons (AMO)
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "Skipping AMO publish (AMO_JWT_ISSUER / AMO_JWT_SECRET not configured)."
+            exit 0
+          fi
+          git archive --format=zip -o "extension/dist/tty1-source-${TAG}.zip" HEAD
+          cat <<'EOF' > extension/dist/amo-metadata.json
+          {
+            "version": {
+              "approval_notes": "Build on Linux/macOS with Rust (cargo) and Bun (versions in mise.toml): run `bun run extension/scripts/build.ts --pack`. Output matches extension/dist/firefox/ and extension/dist/tty1-firefox-v*.xpi."
+            }
+          }
+          EOF
+          bunx web-ext@10.10.0 sign \
+            --channel=listed \
+            --source-dir=extension/dist/firefox \
+            --artifacts-dir=extension/dist/signed \
+            --upload-source-code="extension/dist/tty1-source-${TAG}.zip" \
+            --amo-metadata=extension/dist/amo-metadata.json \
+            --approval-timeout=0 \
+            --api-key="$AMO_JWT_ISSUER" \
+            --api-secret="$AMO_JWT_SECRET"
+
+      - name: Publish to Chrome Web Store
+        env:
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: |
+          if [ -z "$CWS_EXTENSION_ID" ] || [ -z "$CWS_CLIENT_ID" ] || [ -z "$CWS_CLIENT_SECRET" ] || [ -z "$CWS_REFRESH_TOKEN" ]; then
+            echo "Skipping Chrome Web Store publish (CWS_* secrets not configured)."
+            exit 0
+          fi
+          zip_file="$(ls extension/dist/tty1-chrome-v*.zip | head -n1)"
+          token="$(curl -fsS -X POST https://oauth2.googleapis.com/token \
+            --data-urlencode "client_id=${CWS_CLIENT_ID}" \
+            --data-urlencode "client_secret=${CWS_CLIENT_SECRET}" \
+            --data-urlencode "refresh_token=${CWS_REFRESH_TOKEN}" \
+            --data-urlencode "grant_type=refresh_token" | jq -er '.access_token')"
+          upload_res="$(curl -fsS -X PUT \
+            -H "Authorization: Bearer ${token}" \
+            -H "x-goog-api-version: 2" \
+            -T "$zip_file" \
+            "https://www.googleapis.com/upload/chromewebstore/v1.1/items/${CWS_EXTENSION_ID}")"
+          echo "$upload_res"
+          state="$(printf '%s' "$upload_res" | jq -r '.uploadState')"
+          for _ in $(seq 1 12); do
+            [ "$state" = "IN_PROGRESS" ] || break
+            sleep 5
+            upload_res="$(curl -fsS \
+              -H "Authorization: Bearer ${token}" \
+              -H "x-goog-api-version: 2" \
+              "https://www.googleapis.com/chromewebstore/v1.1/items/${CWS_EXTENSION_ID}?projection=DRAFT")"
+            echo "$upload_res"
+            state="$(printf '%s' "$upload_res" | jq -r '.uploadState')"
+          done
+          [ "$state" = "SUCCESS" ] || { echo "CWS upload failed: $upload_res" >&2; exit 1; }
+          publish_res="$(curl -fsS -X POST \
+            -H "Authorization: Bearer ${token}" \
+            -H "x-goog-api-version: 2" \
+            -H "Content-Length: 0" \
+            "https://www.googleapis.com/chromewebstore/v1.1/items/${CWS_EXTENSION_ID}/publish")"
+          echo "$publish_res"
+          printf '%s' "$publish_res" | jq -e '.status | index("OK") or index("ITEM_PENDING_REVIEW") or index("PUBLISHED_WITH_FRICTION_WARNING")' >/dev/null
+
   build:
     needs: verify
     timeout-minutes: 30

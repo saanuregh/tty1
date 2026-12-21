@@ -22,6 +22,17 @@ export interface Profile {
 	"subreddit-select"?: string;
 }
 
+export interface ProfileHooks {
+	onSaved?: (profile: Profile) => void;
+	onCleared?: () => void;
+}
+
+let profileHooks: ProfileHooks = {};
+
+export function setProfileHooks(hooks: ProfileHooks): void {
+	profileHooks = hooks;
+}
+
 export function load(): Profile {
 	try {
 		return JSON.parse(localStorage.getItem(KEY) || "{}") as Profile;
@@ -34,6 +45,14 @@ export function save(profile: Profile): void {
 	try {
 		localStorage.setItem(KEY, JSON.stringify(profile));
 	} catch {}
+	profileHooks.onSaved?.(profile);
+}
+
+export function clear(): void {
+	try {
+		localStorage.removeItem(KEY);
+	} catch {}
+	profileHooks.onCleared?.();
 }
 
 export function $<T extends Element = HTMLElement>(selector: string): T | null {

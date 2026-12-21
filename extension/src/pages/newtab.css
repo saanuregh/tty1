@@ -1,0 +1,41 @@
+@import "../../../src/static/css/dashboard.css";
+
+html {
+	background: var(--bg-body);
+}
+
+/* Paint gate: hold opacity at 0 until cached fragments resolve or 250ms elapses. */
+html:not(.ready) .dashboard,
+html:not(.ready) .swipe-dots,
+html:not(.ready) .last-updated {
+	opacity: 0;
+	animation: tty1-reveal 0s 250ms forwards;
+}
+
+@keyframes tty1-reveal {
+	to {
+		opacity: 1;
+	}
+}
+
+.setup-notice[hidden],
+.setup-notice:not([hidden]) ~ .swipe-dots,
+.dashboard[hidden],
+.last-updated[hidden] {
+	display: none;
+}
+
+.setup-notice {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	font-size: 13px;
+	color: var(--text-meta);
+}
+
+.setup-notice a {
+	color: var(--text-primary);
+	text-underline-offset: 3px;
+}

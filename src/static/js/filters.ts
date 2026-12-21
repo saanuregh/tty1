@@ -58,15 +58,21 @@ export function prefetchSubreddits(): void {
 	});
 }
 
-// Re-ensures only visible lists that are not yet loaded at the current version.
-export function ensureVisibleLists(): void {
+export function visibleLists(): HTMLElement[] {
+	const lists: HTMLElement[] = [];
 	for (const panel of $$(".panel:not(.panel-hidden)")) {
 		const scope =
 			panel.querySelector<HTMLElement>(".tab-content.active") ?? panel;
 		for (const list of scope.querySelectorAll<HTMLElement>("ol")) {
-			if (list.style.display !== "none") ensureList(list);
+			if (list.style.display !== "none") lists.push(list);
 		}
 	}
+	return lists;
+}
+
+// Re-ensures only visible lists that are not yet loaded at the current version.
+export function ensureVisibleLists(): void {
+	for (const list of visibleLists()) ensureList(list);
 }
 
 // Loads the other HN pages so a page switch is served from the DOM instead of

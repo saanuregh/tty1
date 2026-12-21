@@ -54,3 +54,18 @@ jobs:
         run: mise run browser-test
         env:
           CHROME_PATH: /usr/bin/google-chrome
+
+      - name: Extension build, test, and pack
+        run: mise run ext-test
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
+      - name: Upload extension packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-packages
+          path: |
+            extension/dist/tty1-chrome-*.zip
+            extension/dist/tty1-firefox-*.xpi
+          if-no-files-found: error
+          retention-days: 7
