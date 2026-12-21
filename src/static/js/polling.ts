@@ -2,6 +2,7 @@ import { $, refreshTimes } from "./common.ts";
 import { applyFilters, ensureVisibleLists } from "./filters.ts";
 import {
 	dataVersion,
+	getSource,
 	PROVIDERS,
 	type Provider,
 	providerAge,
@@ -15,19 +16,12 @@ let lastPollAt = 0;
 
 // The footer already holds each provider's version, so the poll compares
 // against the DOM and needs no client-side etag bookkeeping.
-export async function pollVersion(): Promise<void> {
+export async function pollVersion(force = false): Promise<void> {
 	const now = Date.now();
-	if (now - lastPollAt < POLL_THROTTLE_MS) return;
+	if (!force && now - lastPollAt < POLL_THROTTLE_MS) return;
 	lastPollAt = now;
 
-	const response = await fetch("/api/version", { cache: "no-store" }).catch(
-		() => null,
-	);
-	if (!response?.ok) return;
-	const data = (await response.json().catch(() => null)) as {
-		versions?: Partial<Record<Provider, unknown>>;
-	} | null;
-	const versions = data?.versions;
+	const versions = await getSource().versions();
 	if (!versions) return;
 	// A lower version also counts: after an unclean restart the server can hold
 	// older data than this page, and lists must follow it or never load.
@@ -46,16 +40,20 @@ export async function pollVersion(): Promise<void> {
 	else ensureVisibleLists();
 }
 
-function refreshData(changed: Provider[]): void {
-	applyFilters();
-	refreshTimes(document, false);
-	for (const provider of changed) {
+export function pulseProviders(providers: readonly Provider[]): void {
+	for (const provider of providers) {
 		const time = providerAge(provider)?.querySelector("time");
 		if (!time) continue;
 		time.classList.remove("refreshed");
 		void time.offsetWidth;
 		time.classList.add("refreshed");
 	}
+}
+
+function refreshData(changed: Provider[]): void {
+	applyFilters();
+	refreshTimes(document, false);
+	pulseProviders(changed);
 }
 
 const offlineText = $(".offline-text");
@@ -66,13 +64,13 @@ function setOffline(offline: boolean): void {
 
 export function initPolling(): void {
 	setInterval(refreshTimes, 60000);
-	setInterval(pollVersion, POLL_INTERVAL_MS);
+	setInterval(() => void pollVersion(), POLL_INTERVAL_MS);
 	document.addEventListener("visibilitychange", () => {
 		if (document.visibilityState === "visible") void pollVersion();
 	});
 	window.addEventListener("online", () => {
 		setOffline(false);
-		void pollVersion();
+		void pollVersion(true);
 	});
 	window.addEventListener("offline", () => setOffline(true));
 	setOffline(!navigator.onLine);

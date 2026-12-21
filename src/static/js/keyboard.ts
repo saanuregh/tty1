@@ -207,6 +207,15 @@ function toggleDescription(
 	details.open = !details.open;
 }
 
+let onRefreshHandler: (() => void) | null = null;
+
+function openSettings(): void {
+	const href =
+		$<HTMLAnchorElement>("a.settings-link")?.getAttribute("href") ||
+		"/settings";
+	window.location.href = href;
+}
+
 function onKeyDown(event: KeyboardEvent): void {
 	// Browser shortcuts such as Ctrl+F, Ctrl+C, and Cmd+1 stay the browser's.
 	if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -276,11 +285,12 @@ function onKeyDown(event: KeyboardEvent): void {
 		);
 	} else if (event.key === "r") {
 		event.preventDefault();
-		window.location.reload();
+		if (onRefreshHandler) onRefreshHandler();
+		else window.location.reload();
 	} else if (event.key === "t") {
 		setTheme(getTheme() === "dark" ? "light" : "dark");
 	} else if (event.key === ",") {
-		window.location.href = "/settings";
+		openSettings();
 	}
 }
 
@@ -290,7 +300,8 @@ export function resetFocus(): void {
 	cursors.delete(activePanel);
 }
 
-export function initKeyboard(): void {
+export function initKeyboard(opts?: { onRefresh?: () => void }): void {
+	onRefreshHandler = opts?.onRefresh ?? null;
 	const first = orderedVisiblePanels()[0];
 	activatePanel(first ?? activePanel, false);
 	document.addEventListener("keydown", onKeyDown);

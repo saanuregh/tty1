@@ -318,6 +318,11 @@ html:not(.js) .settings-grid {
 	font-size: 12px;
 }
 
+.share-url:focus-visible {
+	outline: 1px solid var(--text-secondary);
+	outline-offset: 1px;
+}
+
 /* Keybindings */
 .keybind-list {
 	display: flex;

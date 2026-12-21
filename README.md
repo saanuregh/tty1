@@ -68,6 +68,26 @@ Intervals, lists, and limits are constants in [`src/config.rs`](src/config.rs).
 - The last snapshot is saved to `STATE_DIR` and restored on start, so restarts paint real data at once.
 - The page polls `/api/version` and swaps in only the lists that changed.
 
+## Browser extension
+
+`tty1` also ships as a Manifest V3 browser extension for **Chrome** and **Firefox** that replaces your New Tab page and connects to `https://tty1.sregh.dev` by default (configurable to any self-hosted `tty1` server in Settings):
+
+- **Minimal permissions**: `storage`, `host_permissions` scoped only to `https://tty1.sregh.dev/*`, plus runtime `optional_host_permissions` granted only if you point Settings at a custom self-hosted server (no server CORS changes required).
+- **Instant paint & offline cache**: caches fragments locally using the browser Cache API and sanitizes them on read, so new tabs paint immediately and keep working offline.
+- **Cross-device sync**: syncs theme, panels, order, filters, and server URL via `storage.sync` while keeping cached feeds and seen items local.
+- **Toolbar button**: focuses an open `tty1` tab in the current window or opens a new one.
+
+Build or pack locally:
+
+```sh
+mise run ext-build   # unpacked builds in extension/dist/{chrome,firefox}
+mise run ext-pack    # extension/dist/tty1-chrome-v*.zip and tty1-firefox-v*.xpi
+mise run ext-test    # unit, artifact, and browser smoke + axe tests
+```
+
+- **Chrome**: open `chrome://extensions`, enable Developer mode, click **Load unpacked**, and select `extension/dist/chrome`.
+- **Firefox**: open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `extension/dist/firefox/manifest.json` (or install a signed `.xpi` from a release).
+
 ## Develop
 
 Building needs [Bun](https://bun.sh/): `build.rs` bundles the frontend with it. `mise install` provides the pinned version; set `BUN` to use another binary.
@@ -77,6 +97,7 @@ cargo test                 # unit tests
 cargo test -- --ignored    # live HTTP tests (Reddit may 403/429)
 mise run lint              # Docker tool version checks, type check, Biome, Clippy
 mise run browser-test      # browser smoke + accessibility test (needs Chrome)
+mise run ext-test          # extension unit, artifact, and browser smoke + axe test
 ```
 
 Frontend source is in `src/static/js/` and `src/static/css/`; each page's entry file (`dashboard`, `settings`) imports the rest. The browser test finds Chrome on `PATH` or via `CHROME_PATH`, and downloads a pinned, hash-checked axe-core.

@@ -1,0 +1,15 @@
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "Preserve",
+		"moduleResolution": "Bundler",
+		"lib": ["ES2022", "WebWorker"],
+		"strict": true,
+		"noEmit": true,
+		"allowImportingTsExtensions": true,
+		"verbatimModuleSyntax": true,
+		"types": [],
+		"skipLibCheck": true
+	},
+	"include": ["src/core/**/*.ts", "src/background/**/*.ts", "src/webext.d.ts"]
+}
