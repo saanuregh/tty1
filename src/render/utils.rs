@@ -1,8 +1,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use maud::PreEscaped;
+use maud::Html;
 
-pub const SEP: PreEscaped<&str> = PreEscaped("\u{00b7}");
+pub const SEP: Html = Html::from_already_escaped_const("\u{00b7}");
 
 pub fn fmt_num(n: u64) -> String {
     let s = n.to_string();

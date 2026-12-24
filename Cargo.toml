@@ -22,7 +22,7 @@ flate2 = "1"
 # Query decoding; already in the dependency tree through axum.
 form_urlencoded = "1"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
-maud = "0.27"
+maud = "0.28"
 # CSP script hashes and base64. On Linux OpenSSL is already linked for TLS. On
 # macOS and Windows this adds a system OpenSSL requirement.
 openssl = "0.10"

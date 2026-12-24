@@ -1,4 +1,4 @@
-use maud::{Markup, html};
+use maud::{Html, html};
 
 use super::dashboard::lang_display;
 use super::utils::{fmt_num, fmt_short, format_time_ago_at};
@@ -32,7 +32,7 @@ fn is_hex_color(value: &str) -> bool {
 
 // ── Item renderers ──────────────────────────────────────────────────
 
-fn render_hn_story(story: &HnStory, now: u64) -> Markup {
+fn render_hn_story(story: &HnStory, now: u64) -> Html {
     let hn_url = safe_http_url(&story.hn_url).unwrap_or("#");
     let link_url = story
         .url
@@ -60,14 +60,14 @@ fn render_hn_story(story: &HnStory, now: u64) -> Markup {
 }
 
 /// A count shown in full on wide screens and short on phones.
-fn count(prefix: &str, n: u64, suffix: &str) -> Markup {
+fn count(prefix: &str, n: u64, suffix: &str) -> Html {
     html! {
         span.n-long { (prefix) (fmt_num(n)) (suffix) }
         span.n-short { (prefix) (fmt_short(n)) (suffix) }
     }
 }
 
-fn render_gh_repo(repo: &TrendingRepo) -> Markup {
+fn render_gh_repo(repo: &TrendingRepo) -> Html {
     let repo_url = safe_http_url(&repo.url).unwrap_or("#");
     html! {
         span.repo-title {
@@ -105,7 +105,7 @@ fn render_gh_repo(repo: &TrendingRepo) -> Markup {
     }
 }
 
-fn render_reddit_post(post: &RedditPost, now: u64) -> Markup {
+fn render_reddit_post(post: &RedditPost, now: u64) -> Html {
     let created_ts = post.created_at as u64;
     let permalink = safe_http_url(&post.permalink).unwrap_or("#");
     let link_url = safe_http_url(&post.url)
@@ -156,7 +156,7 @@ pub fn render_hn_fragment(
     version: u64,
     age: ListAge,
     now: u64,
-) -> Markup {
+) -> Html {
     html! {
         ol.stories data-for-page=(name) data-loaded="true" data-version=(version)
             data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
@@ -174,7 +174,7 @@ fn render_gh_list<'a>(
     repos: impl IntoIterator<Item = &'a TrendingRepo>,
     version: u64,
     age: ListAge,
-) -> Markup {
+) -> Html {
     html! {
         ol.repos data-for-lang=(lang) data-loaded="true" data-custom=[custom.then_some("true")]
             data-version=(version) data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
@@ -192,7 +192,7 @@ pub fn render_gh_fragment(
     lang: &str,
     version: u64,
     age: ListAge,
-) -> Option<Markup> {
+) -> Option<Html> {
     let display = lang_display(lang)?;
     let lookup = (period.to_string(), display.to_string());
     let repos = trending.get(&lookup).map(Vec::as_slice).unwrap_or_default();
@@ -206,7 +206,7 @@ fn render_reddit_list<'a>(
     version: u64,
     age: ListAge,
     now: u64,
-) -> Markup {
+) -> Html {
     html! {
         ol.reddit-posts data-for-sub=(sub) data-loaded="true" data-custom=[custom.then_some("true")]
             data-version=(version) data-fetched=(age.fetched) data-stale-after=(age.stale_after) {
@@ -224,7 +224,7 @@ pub fn render_reddit_fragment(
     version: u64,
     age: ListAge,
     now: u64,
-) -> Markup {
+) -> Html {
     let lookup = sub.to_lowercase();
     let posts = feed
         .get(lookup.as_str())
@@ -233,7 +233,7 @@ pub fn render_reddit_fragment(
     render_reddit_list(sub, false, posts, version, age, now)
 }
 
-pub fn render_gh_custom_fragment(repos: &[&TrendingRepo], version: u64, age: ListAge) -> Markup {
+pub fn render_gh_custom_fragment(repos: &[&TrendingRepo], version: u64, age: ListAge) -> Html {
     render_gh_list("mine", true, repos.iter().copied(), version, age)
 }
 
@@ -242,7 +242,7 @@ pub fn render_reddit_custom_fragment(
     version: u64,
     age: ListAge,
     now: u64,
-) -> Markup {
+) -> Html {
     render_reddit_list("all", true, posts.iter().copied(), version, age, now)
 }
 
