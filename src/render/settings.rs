@@ -1,9 +1,9 @@
-use maud::{Markup, PreEscaped, html};
+use maud::{Html, html};
 
 use super::shell::{extension_page_shell, page_shell};
 use crate::config;
 
-fn keybind_row(keys: &[&str], desc: &str) -> Markup {
+fn keybind_row(keys: &[&str], desc: &str) -> Html {
     html! {
         div.keybind-row {
             @for key in keys {
@@ -19,7 +19,7 @@ pub fn render_settings_page() -> String {
         super::SETTINGS_CSS,
         html! {
             (settings_body("/", false))
-            script { (PreEscaped(super::SETTINGS_JS)) }
+            script { (Html::from_already_escaped_const(super::SETTINGS_JS)) }
         },
     )
     .into_string()
@@ -38,7 +38,7 @@ pub fn render_extension_settings() -> String {
     .into_string()
 }
 
-fn settings_body(back_href: &str, extension: bool) -> Markup {
+fn settings_body(back_href: &str, extension: bool) -> Html {
     html! {
         main #main-content .settings {
             header.settings-header {
@@ -154,7 +154,7 @@ fn settings_body(back_href: &str, extension: bool) -> Markup {
                     }
                     div.settings-footer {
                         a.github-link href="https://github.com/saanuregh/tty1" target="_blank" rel="noopener" {
-                            (PreEscaped(include_str!("../static/icons/github.svg")))
+                            (Html::from_already_escaped_const(include_str!("../static/icons/github.svg")))
                             "saanuregh/tty1"
                         }
                         " · v" (env!("CARGO_PKG_VERSION")) " · MIT · 2025"

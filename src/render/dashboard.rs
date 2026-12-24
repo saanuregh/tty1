@@ -1,4 +1,4 @@
-use maud::{Markup, PreEscaped, html};
+use maud::{Html, html};
 
 use super::items::{render_gh_fragment, render_hn_fragment, render_reddit_fragment};
 use super::shell::{extension_page_shell, page_shell};
@@ -91,7 +91,7 @@ pub fn render_page(data: &DataSnapshot, view: &View) -> String {
         super::DASHBOARD_CSS,
         html! {
             (dashboard_body(Some(data), view, "/settings", None))
-            script { (PreEscaped(super::DASHBOARD_JS)) }
+            script { (Html::from_already_escaped_const(super::DASHBOARD_JS)) }
         },
     )
     .into_string()
@@ -124,7 +124,7 @@ fn dashboard_body(
     view: &View,
     settings_href: &str,
     default_server: Option<&str>,
-) -> Markup {
+) -> Html {
     // The stale note describes the list on screen; the client re-checks it on every
     // list switch, fragment swap, and time refresh.
     let now = data.map_or(0, |_| unix_now());
@@ -254,7 +254,7 @@ const KEY_HINTS: &[(&str, &str)] = &[
 
 /// One provider's age in the footer: when it last updated any list. `data-ts`
 /// doubles as the client's data version for that provider.
-fn provider_age(provider: Provider, fetched: i64, now: u64) -> Markup {
+fn provider_age(provider: Provider, fetched: i64, now: u64) -> Html {
     let (label, title) = match provider {
         Provider::Hn => (
             "HN",
@@ -302,13 +302,13 @@ fn panel_header(
     link_class: &'static str,
     name: &'static str,
     href: &'static str,
-    notes: Markup,
-    controls: Markup,
-) -> Markup {
+    notes: Html,
+    controls: Html,
+) -> Html {
     let link_class = format!("source-name {link_class}");
     html! {
         header.panel-header {
-            span.source-icon aria-hidden="true" { (PreEscaped(icon)) }
+            span.source-icon aria-hidden="true" { (Html::from_already_escaped_const(icon)) }
             a class=(link_class) href=(href) target="_blank" rel="noopener" { (name) }
             span.panel-notes {
                 (notes)
@@ -321,7 +321,7 @@ fn panel_header(
 
 /// "stale 1d" beside the panel name while the shown list is stale. The client
 /// rewrites it on every list switch, fragment swap, and time refresh.
-fn stale_note(age: ListAge, now: i64) -> Markup {
+fn stale_note(age: ListAge, now: i64) -> Html {
     let fetched = age.fetched.max(0) as u64;
     let now_u64 = now.max(0) as u64;
     let title = if fetched == 0 {
@@ -371,7 +371,7 @@ fn sub_order(view: &View) -> Vec<&'static str> {
     subs
 }
 
-fn render_hn_pages(data: Option<&DataSnapshot>, view: &View, now: u64) -> Markup {
+fn render_hn_pages(data: Option<&DataSnapshot>, view: &View, now: u64) -> Html {
     let version = data.map_or(0, |d| Provider::Hn.version(d).max(0) as u64);
     html! {
         @for name in hn_order(view) {
@@ -384,7 +384,7 @@ fn render_hn_pages(data: Option<&DataSnapshot>, view: &View, now: u64) -> Markup
     }
 }
 
-fn render_gh_trending(data: Option<&DataSnapshot>, period: &str, view: &View) -> Markup {
+fn render_gh_trending(data: Option<&DataSnapshot>, period: &str, view: &View) -> Html {
     let version = data.map_or(0, |d| Provider::Gh.version(d).max(0) as u64);
     html! {
         @for (_, lang) in lang_order(view) {
@@ -398,11 +398,11 @@ fn render_gh_trending(data: Option<&DataSnapshot>, period: &str, view: &View) ->
     }
 }
 
-fn render_gh_placeholder(lang: &str) -> Markup {
+fn render_gh_placeholder(lang: &str) -> Html {
     html! { ol.repos data-for-lang=(lang) {} }
 }
 
-fn render_reddit_feed(data: Option<&DataSnapshot>, view: &View, now: u64) -> Markup {
+fn render_reddit_feed(data: Option<&DataSnapshot>, view: &View, now: u64) -> Html {
     let version = data.map_or(0, |d| Provider::Reddit.version(d).max(0) as u64);
     html! {
         @for sub in sub_order(view) {

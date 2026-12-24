@@ -1,4 +1,4 @@
-use maud::{Markup, PreEscaped, html};
+use maud::{Html, html};
 
 use super::utils::SEP;
 use crate::config;
@@ -12,7 +12,7 @@ pub const THEME_BOOTSTRAP: &str = "document.documentElement.className='js';try{v
 pub const SW_REGISTER: &str =
     "if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js')}";
 
-pub fn page_shell(page_css: &str, content: Markup) -> Markup {
+pub fn page_shell(page_css: &'static str, content: Html) -> Html {
     html! {
         (maud::DOCTYPE)
         html lang="en" {
@@ -27,13 +27,13 @@ pub fn page_shell(page_css: &str, content: Markup) -> Markup {
                 link rel="icon" type="image/svg+xml" href="/favicon.svg";
                 link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png";
                 link rel="manifest" href="/manifest.json";
-                script { (PreEscaped(THEME_BOOTSTRAP)) }
-                style { (PreEscaped(page_css)) }
+                script { (Html::from_already_escaped_const(THEME_BOOTSTRAP)) }
+                style { (Html::from_already_escaped_const(page_css)) }
             }
             body {
                 a.skip-link href="#main-content" { "Skip to content" }
                 (content)
-                script { (PreEscaped(SW_REGISTER)) }
+                script { (Html::from_already_escaped_const(SW_REGISTER)) }
             }
         }
     }
@@ -41,7 +41,7 @@ pub fn page_shell(page_css: &str, content: Markup) -> Markup {
 
 /// Extension page shell: external stylesheet and blocking `bootstrap.js`, no
 /// inline scripts/styles (MV3 CSP), and no service worker registration.
-pub fn extension_page_shell(css_href: &str, content: Markup) -> Markup {
+pub fn extension_page_shell(css_href: &str, content: Html) -> Html {
     html! {
         (maud::DOCTYPE)
         html lang="en" {
