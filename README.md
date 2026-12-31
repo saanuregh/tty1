@@ -70,7 +70,7 @@ Intervals, lists, and limits are constants in [`src/config.rs`](src/config.rs).
 
 ## Browser extension
 
-`tty1` also ships as a Manifest V3 browser extension for **Chrome** and **Firefox** that replaces your New Tab page and connects to `https://tty1.sregh.dev` by default (configurable to any self-hosted `tty1` server in Settings):
+`tty1` also ships as a Manifest V3 browser extension for **Chrome** and **Firefox** that replaces your New Tab page (and Firefox's Homepage and new windows) and connects to `https://tty1.sregh.dev` by default (configurable to any self-hosted `tty1` server in Settings):
 
 - **Minimal permissions**: `storage`, `host_permissions` scoped only to `https://tty1.sregh.dev/*`, plus runtime `optional_host_permissions` granted only if you point Settings at a custom self-hosted server (no server CORS changes required).
 - **Instant paint & offline cache**: caches fragments locally using the browser Cache API and sanitizes them on read, so new tabs paint immediately and keep working offline.

@@ -153,11 +153,11 @@ fn settings_body(back_href: &str, extension: bool) -> Html {
                         }
                     }
                     div.settings-footer {
-                        a.github-link href="https://github.com/saanuregh/tty1" target="_blank" rel="noopener" {
+                        a.github-link href=(config::REPO_URL) target="_blank" rel="noopener" {
                             (Html::from_already_escaped_const(include_str!("../static/icons/github.svg")))
                             "saanuregh/tty1"
                         }
-                        " · v" (env!("CARGO_PKG_VERSION")) " · MIT · 2025"
+                        " · v" (env!("CARGO_PKG_VERSION")) " · MIT · 2026"
                     }
                 }
             }

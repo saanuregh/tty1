@@ -24,10 +24,17 @@ describe("extension build artifacts", () => {
 				readFileSync(path.join(dir, "manifest.json"), "utf8"),
 			);
 			expect(m.version).toBe(VERSION);
+			expect(m.homepage_url).toBe("https://github.com/saanuregh/tty1");
 			expect(m.host_permissions).toEqual(["https://tty1.sregh.dev/*"]);
+			expect(m.chrome_url_overrides).toEqual({ newtab: "newtab.html" });
 			if (target === "firefox") {
 				expect(m.browser_specific_settings.gecko.id).toBe("tty1@sregh.dev");
+				expect(m.chrome_settings_overrides).toEqual({
+					homepage: "newtab.html",
+				});
 				expect(existsSync(path.join(dir, "icons/favicon.svg"))).toBe(true);
+			} else {
+				expect(m.chrome_settings_overrides).toBeUndefined();
 			}
 			for (const js of [
 				"bootstrap.js",

@@ -38,6 +38,7 @@ fn manifest_for(firefox: bool, version: &str) -> io::Result<Value> {
         "name": "tty1",
         "version": version,
         "description": render::APP_DESCRIPTION,
+        "homepage_url": config::REPO_URL,
         "permissions": ["storage"],
         "host_permissions": [default_host],
         "optional_host_permissions": ["https://*/*", "http://*/*"],
@@ -48,6 +49,12 @@ fn manifest_for(firefox: bool, version: &str) -> io::Result<Value> {
 
     let obj = manifest.as_object_mut().expect("manifest is an object");
     if firefox {
+        // Firefox separates Homepage/new windows from New Tab; Chrome rejects
+        // relative URLs in `chrome_settings_overrides.homepage`.
+        obj.insert(
+            "chrome_settings_overrides".into(),
+            json!({ "homepage": "newtab.html" }),
+        );
         obj.insert("background".into(), json!({ "scripts": ["background.js"] }));
         obj.insert(
             "browser_specific_settings".into(),
@@ -154,12 +161,21 @@ mod tests {
         let firefox: Value = serde_json::from_str(&firefox_raw).expect("valid firefox manifest");
         assert_eq!(chrome["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(chrome["description"], render::APP_DESCRIPTION);
+        assert_eq!(chrome["homepage_url"], config::REPO_URL);
+        assert_eq!(firefox["homepage_url"], config::REPO_URL);
         assert_eq!(
             chrome["host_permissions"],
             json!([format!("{}/*", config::EXTENSION_DEFAULT_SERVER)])
         );
+        assert_eq!(chrome["chrome_url_overrides"]["newtab"], "newtab.html");
+        assert!(chrome.get("chrome_settings_overrides").is_none());
         assert_eq!(chrome["background"]["service_worker"], "background.js");
         assert_eq!(chrome["minimum_chrome_version"], "120");
+        assert_eq!(firefox["chrome_url_overrides"]["newtab"], "newtab.html");
+        assert_eq!(
+            firefox["chrome_settings_overrides"]["homepage"],
+            "newtab.html"
+        );
         assert_eq!(firefox["background"]["scripts"], json!(["background.js"]));
         assert_eq!(
             firefox["browser_specific_settings"]["gecko"]["id"],
